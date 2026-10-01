@@ -4,11 +4,15 @@ mod poller;
 mod resolution;
 mod service;
 
-pub use error::ApprovalsError;
+pub use error::{ApprovalsError, RoutingProblem};
 pub use notifier::{
     ApprovalNotifier, LoggingNotifier, Mailer, MailerBuildError, MailerConfig, MailerSendError,
-    NewApprovalNotification, SmtpNotifier, SmtpSecurity,
+    NewApprovalNotification, RejectionNotification, SmtpNotifier, SmtpSecurity,
 };
 pub use poller::{ExpiredApprovalHandler, spawn_expiry_poller};
-pub use resolution::resolve_approver_user_id;
-pub use service::{create_for_instance, decide, default_notifier};
+pub use resolution::{
+    ApproverTarget, ResolvedApprovers, RoutedVia, resolve, resolve_direct, setup_problems,
+};
+pub use service::{
+    create_approvals, create_for_instance, decide, default_notifier, item_name, notify, notify_user,
+};

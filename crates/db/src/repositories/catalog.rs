@@ -155,3 +155,12 @@ pub async fn set_workflow_definition(
         .await?;
     Ok(())
 }
+
+pub async fn set_approval_label(pool: &Pool, id: Uuid, label: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE service_catalog_items SET approval_label = ? WHERE id = ?")
+        .bind(label)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

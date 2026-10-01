@@ -8,6 +8,21 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- Multi-role users (`user_roles`, new `department_head` role): permissions
+  are the union of a user's roles; admin UI checkboxes; audited grants and
+  revokes; last-admin and sitting-head guards.
+- Department heads and delegates, approver groups, and per-service approval
+  chains that gate ticket dispatch, with the approval trail on the request
+  page and in every ticket body, required rejection reasons, requester
+  rejection emails, reminders with delegate escalation, a "My approvals"
+  inbox with filters and a nav count, and head self-requests escalating
+  instead of self-approving. Seeded device/equipment services get a
+  department-head step; New Employee equipment opens linked child requests.
+- Specific approval-routing errors (instead of one generic 409), an
+  optional fallback approver group, and `/admin/routing` to find and bulk
+  fix users with incomplete routing.
+- Optional demo data (`SEED_DEMO_DATA`, `DEMO_USER_PASSWORD`).
+
 - Structured intake forms: `Group` workflow steps (several fields on one
   screen) and new field types (`yes_no`, `checkbox`, `checkbox_group`,
   `radio`, `file`), `show_if` follow-up fields, per-field help, file type/

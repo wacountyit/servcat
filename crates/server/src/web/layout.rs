@@ -5,7 +5,7 @@
 //! current user without repeating itself.
 
 use servcat_db::repositories::org_settings;
-use servcat_model::{Role, User};
+use servcat_model::User;
 
 use crate::{error::ApiError, state::AppState};
 
@@ -13,8 +13,11 @@ pub struct Layout {
     pub app_name: String,
     pub logo_url: Option<String>,
     pub user_display_name: String,
-    pub user_role_label: &'static str,
+    pub user_role_label: String,
     pub is_admin: bool,
+    /// Approvals this user may decide right now (their own, plus any they
+    /// cover as an active delegate) -- the nav badge.
+    pub pending_approvals: i64,
     pub active_nav: &'static str,
     /// The org's admin-configured display timezone (IANA name, e.g.
     /// `"America/Chicago"`) -- see `crate::timezone`. Templates should
@@ -29,12 +32,16 @@ impl Layout {
         active_nav: &'static str,
     ) -> Result<Self, ApiError> {
         let settings = org_settings::get(&state.pool).await?;
+        let pending_approvals =
+            servcat_db::repositories::approvals::count_pending_for_approver(&state.pool, user.id)
+                .await?;
         Ok(Self {
             app_name: settings.app_name,
             logo_url: settings.logo_url,
             user_display_name: user.display_name.clone(),
-            user_role_label: user.role.label(),
-            is_admin: user.role == Role::Admin,
+            user_role_label: user.roles.labels(),
+            is_admin: user.is_admin(),
+            pending_approvals,
             active_nav,
             timezone: settings.timezone,
         })

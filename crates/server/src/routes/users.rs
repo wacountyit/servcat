@@ -70,7 +70,7 @@ async fn create_user(
             action: "user.create".into(),
             entity_type: "user".into(),
             entity_id: Some(created.id.to_string()),
-            metadata_json: Some(json!({ "email": created.email, "role": created.role })),
+            metadata_json: Some(json!({ "email": created.email, "roles": created.roles })),
         },
     )
     .await?;
@@ -86,6 +86,12 @@ async fn update_user(
 ) -> Result<Json<UserProfile>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
 
+    if patch.is_active == Some(false) {
+        crate::user_admin::ensure_can_deactivate(&state.pool, &auth_user.0, id).await?;
+    }
+    if let Some(roles) = patch.requested_roles() {
+        crate::user_admin::set_roles(&state.pool, &auth_user.0, id, &roles).await?;
+    }
     let updated = users::update(&state.pool, id, &patch)
         .await?
         .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
@@ -111,11 +117,7 @@ async fn deactivate_user(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    if auth_user.0.id == id {
-        return Err(ApiError::BadRequest(
-            "you cannot deactivate your own account".into(),
-        ));
-    }
+    crate::user_admin::ensure_can_deactivate(&state.pool, &auth_user.0, id).await?;
 
     users::deactivate(&state.pool, id).await?;
     crate::auth::revoke_all_sessions(&state.pool, id).await?;

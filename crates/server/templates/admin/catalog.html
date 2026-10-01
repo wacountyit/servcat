@@ -27,6 +27,7 @@
       <td class="row-form">
         <a href="/admin/catalog/{{ item.id }}/edit" class="button-secondary">Edit</a>
         <a href="/admin/catalog/{{ item.id }}/checklist" class="button-secondary">Self-help</a>
+        <a href="/admin/catalog/{{ item.id }}/approvals" class="button-secondary">Approvals</a>
         <form method="post" action="/admin/catalog/{{ item.id }}/toggle" class="inline-form">
           {% if item.is_active %}
           <input type="hidden" name="is_active" value="false">

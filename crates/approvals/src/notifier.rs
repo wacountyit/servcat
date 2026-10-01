@@ -132,6 +132,18 @@ pub struct NewApprovalNotification<'a> {
     /// `"America/Chicago"`, from `org_settings.timezone`), used to render
     /// `approval.expires_at` -- every stored timestamp is UTC regardless.
     pub org_timezone: &'a str,
+    /// A reminder for an approval that's been waiting a while, rather than
+    /// the first notice.
+    pub reminder: bool,
+}
+
+/// Tells a requester their request was rejected, and why.
+pub struct RejectionNotification<'a> {
+    pub requester: &'a User,
+    pub catalog_item_name: &'a str,
+    pub step_label: &'a str,
+    pub rejected_by: &'a str,
+    pub reason: &'a str,
 }
 
 /// Renders `dt` in `tz_name`, falling back to UTC if `tz_name` isn't a
@@ -155,6 +167,15 @@ fn format_local(dt: chrono::DateTime<chrono::Utc>, tz_name: &str) -> String {
 #[async_trait]
 pub trait ApprovalNotifier: Send + Sync {
     async fn notify_new_approval(&self, ctx: &NewApprovalNotification<'_>);
+
+    async fn notify_rejected(&self, ctx: &RejectionNotification<'_>) {
+        tracing::info!(
+            requester_email = %ctx.requester.email,
+            catalog_item_name = %ctx.catalog_item_name,
+            step = %ctx.step_label,
+            "request rejected, but no SMTP mailer is configured -- requester not emailed"
+        );
+    }
 }
 
 /// Fallback notifier used when no `Mailer` is configured. An approver's only
@@ -171,6 +192,7 @@ impl ApprovalNotifier for LoggingNotifier {
             requester_email = %ctx.requester.email,
             catalog_item_name = %ctx.catalog_item_name,
             step_id = %ctx.approval.step_id,
+            reminder = ctx.reminder,
             "approval is pending, but no SMTP mailer is configured -- not emailed anywhere"
         );
     }
@@ -191,10 +213,17 @@ impl SmtpNotifier {
 #[async_trait]
 impl ApprovalNotifier for SmtpNotifier {
     async fn notify_new_approval(&self, ctx: &NewApprovalNotification<'_>) {
-        let mut body = format!(
-            "{} requested \"{}\" and it is now waiting on your approval.\n",
-            ctx.requester.display_name, ctx.catalog_item_name
-        );
+        let mut body = if ctx.reminder {
+            format!(
+                "Reminder: {}'s request for \"{}\" is still waiting on your approval.\n",
+                ctx.requester.display_name, ctx.catalog_item_name
+            )
+        } else {
+            format!(
+                "{} requested \"{}\" and it is now waiting on your approval.\n",
+                ctx.requester.display_name, ctx.catalog_item_name
+            )
+        };
         if let Some(expires_at) = ctx.approval.expires_at {
             body.push_str(&format!(
                 "This request will automatically be rejected on {} if it isn't decided before then.\n",
@@ -212,7 +241,15 @@ impl ApprovalNotifier for SmtpNotifier {
             .mailer
             .send_plain_text(
                 &ctx.approver.email,
-                &format!("Approval needed: {}", ctx.catalog_item_name),
+                &format!(
+                    "{}: {}",
+                    if ctx.reminder {
+                        "Approval reminder"
+                    } else {
+                        "Approval needed"
+                    },
+                    ctx.catalog_item_name
+                ),
                 body,
             )
             .await
@@ -222,6 +259,34 @@ impl ApprovalNotifier for SmtpNotifier {
                 approval_id = %ctx.approval.id,
                 approver_email = %ctx.approver.email,
                 "failed to send approval notification email"
+            );
+        }
+    }
+
+    async fn notify_rejected(&self, ctx: &RejectionNotification<'_>) {
+        let mut body = format!(
+            "Your request for \"{}\" was not approved at the {} step by {}.\n\nReason: {}\n",
+            ctx.catalog_item_name, ctx.step_label, ctx.rejected_by, ctx.reason
+        );
+        if let Some(base_url) = self.mailer.app_base_url() {
+            body.push_str(&format!(
+                "\nSee your requests: {}/requests\n",
+                base_url.trim_end_matches('/')
+            ));
+        }
+        if let Err(err) = self
+            .mailer
+            .send_plain_text(
+                &ctx.requester.email,
+                &format!("Request not approved: {}", ctx.catalog_item_name),
+                body,
+            )
+            .await
+        {
+            tracing::error!(
+                error = %err,
+                requester_email = %ctx.requester.email,
+                "failed to send rejection notification email"
             );
         }
     }

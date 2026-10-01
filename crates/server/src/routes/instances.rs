@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use servcat_db::repositories::instances;
-use servcat_model::{FileAnswer, Role, StartWorkflowInstance, SubmitAnswer, WorkflowInstance};
+use servcat_model::{FileAnswer, StartWorkflowInstance, SubmitAnswer, WorkflowInstance};
 use uuid::Uuid;
 
 use crate::{auth::AuthUser, error::ApiError, intake_files, orchestrator, state::AppState};
@@ -61,8 +61,16 @@ async fn get_one(
         .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
 
     let is_owner = instance.requester_user_id == auth_user.0.id;
-    let is_staff = matches!(auth_user.0.role, Role::Admin | Role::Agent);
-    if !is_owner && !is_staff {
+    let is_staff = auth_user.0.is_staff();
+    if !is_owner
+        && !is_staff
+        && !servcat_db::repositories::approvals::is_involved_approver(
+            &state.pool,
+            instance.id,
+            auth_user.0.id,
+        )
+        .await?
+    {
         return Err(ApiError::Forbidden);
     }
 

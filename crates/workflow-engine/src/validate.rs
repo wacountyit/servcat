@@ -309,6 +309,7 @@ mod tests {
             show_if: None,
             file: None,
             queue: None,
+            child_service: None,
         }
     }
 

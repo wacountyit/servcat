@@ -1,7 +1,7 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use serde::Deserialize;
 use servcat_db::repositories::{org_settings, users};
-use servcat_model::{NewUser, Role};
+use servcat_model::NewUser;
 
 use crate::{
     auth::{self, TokenResponse},
@@ -83,7 +83,8 @@ async fn register(
             external_idp_subject: None,
             department_id: None,
             manager_user_id: None,
-            role: Role::Requester,
+            roles: vec![],
+            role: None,
         },
         Some(&password_hash),
     )

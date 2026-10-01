@@ -16,14 +16,16 @@ use servcat_db::{
     },
 };
 use servcat_model::{
-    ApprovalDecision, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus,
-    SelfHelpAttestation, SelfHelpRecord, StepKind, User, WorkflowDefinition, WorkflowInstance,
+    ApprovalDecision, ApprovalStatus, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus,
+    PendingApproval, SelfHelpAttestation, SelfHelpRecord, StepKind, User, WorkflowDefinition,
+    WorkflowInstance,
 };
 use servcat_workflow_engine::{self as engine, Outcome};
 use uuid::Uuid;
 
 use crate::{
-    connector_registry::ConnectorRegistry, error::ApiError, self_help, state::AppState, ticket_text,
+    approval_chain, child_requests, connector_registry::ConnectorRegistry, error::ApiError,
+    self_help, state::AppState, ticket_text,
 };
 
 /// The handles every orchestration step needs. Bundled so call signatures
@@ -56,6 +58,17 @@ fn answers_map(value: &JsonValue) -> Map<String, JsonValue> {
 /// item, `self_help` must get past `self_help::evaluate` (or this fails
 /// with 422 before anything is created); it's ignored for every other item.
 pub async fn start_instance(
+    deps: &Deps<'_>,
+    catalog_item_id: Uuid,
+    requester: &User,
+    self_help: Option<&SelfHelpAttestation>,
+) -> Result<WorkflowInstance, ApiError> {
+    start_instance_inner(deps, catalog_item_id, requester, self_help)
+        .await
+        .map_err(|e| e.for_viewer(requester))
+}
+
+async fn start_instance_inner(
     deps: &Deps<'_>,
     catalog_item_id: Uuid,
     requester: &User,
@@ -150,6 +163,18 @@ pub async fn submit_answer(
     field_key: &str,
     value: JsonValue,
 ) -> Result<WorkflowInstance, ApiError> {
+    submit_answer_inner(deps, instance_id, requester, field_key, value)
+        .await
+        .map_err(|e| e.for_viewer(requester))
+}
+
+async fn submit_answer_inner(
+    deps: &Deps<'_>,
+    instance_id: Uuid,
+    requester: &User,
+    field_key: &str,
+    value: JsonValue,
+) -> Result<WorkflowInstance, ApiError> {
     let (instance, definition) = load_for_input(deps, instance_id, requester).await?;
 
     let mut submitted = Map::new();
@@ -185,6 +210,17 @@ pub async fn submit_answer(
 }
 
 pub async fn submit_group(
+    deps: &Deps<'_>,
+    instance_id: Uuid,
+    requester: &User,
+    values: Map<String, JsonValue>,
+) -> Result<WorkflowInstance, ApiError> {
+    submit_group_inner(deps, instance_id, requester, values)
+        .await
+        .map_err(|e| e.for_viewer(requester))
+}
+
+async fn submit_group_inner(
     deps: &Deps<'_>,
     instance_id: Uuid,
     requester: &User,
@@ -300,24 +336,79 @@ fn unknown_upload(field_key: &str) -> ApiError {
     }
 }
 
-/// Shared by the approvals API route (a human decides) and the expiry
-/// poller (a timeout auto-decides as a rejection).
+/// Resumes a request after one of its approvals was decided (by a person,
+/// via the approvals API/UI, or by the expiry poller timing out a legacy
+/// approval). A chain approval moves the request's approval chain on; a
+/// legacy `WaitForApproval` approval resumes the workflow graph down
+/// `on_approve`/`on_reject`. Either way a rejection ends the request and
+/// tells the requester why. `actor` is whoever acted, for error detail.
 pub async fn resume_after_approval(
     deps: &Deps<'_>,
-    instance_id: Uuid,
-    step_id: &str,
-    decision: ApprovalDecision,
+    approval: &PendingApproval,
+    actor: Option<&User>,
 ) -> Result<WorkflowInstance, ApiError> {
-    let instance = instances::get_by_id(deps.pool, instance_id)
+    let result = resume_after_approval_inner(deps, approval).await;
+    match actor {
+        Some(actor) => result.map_err(|e| e.for_viewer(actor)),
+        None => result,
+    }
+}
+
+async fn resume_after_approval_inner(
+    deps: &Deps<'_>,
+    approval: &PendingApproval,
+) -> Result<WorkflowInstance, ApiError> {
+    let instance = instances::get_by_id(deps.pool, approval.workflow_instance_id)
         .await?
         .ok_or(ApiError::Internal)?;
     let definition = workflow_definitions::get_by_id(deps.pool, instance.workflow_definition_id)
         .await?
         .ok_or(ApiError::Internal)?;
-
     let answers = answers_map(&instance.answers_json);
+
+    if approval.chain_step_id.is_some() {
+        let requester = users::get_by_id(deps.pool, instance.requester_user_id)
+            .await?
+            .ok_or(ApiError::Internal)?;
+        return match approval_chain::on_decided(deps, approval, &instance, &requester).await? {
+            approval_chain::Decided::Continue => Ok(instance),
+            approval_chain::Decided::Rejected => {
+                let label = step_label(deps, approval).await?;
+                approval_chain::notify_rejection(deps, &instance, approval, &label).await?;
+                instances::save_progress(
+                    deps.pool,
+                    instance.id,
+                    &instance.current_step_id,
+                    &instance.answers_json,
+                    InstanceStatus::Rejected,
+                )
+                .await?
+                .ok_or(ApiError::Internal)
+            }
+            approval_chain::Decided::Complete => {
+                apply_outcome(
+                    deps,
+                    &definition,
+                    instance.id,
+                    instance.requester_user_id,
+                    answers,
+                    instance.current_step_id.clone(),
+                    Outcome::ReadyToSubmitTicket,
+                )
+                .await
+            }
+        };
+    }
+
+    let decision = match approval.status {
+        ApprovalStatus::Approved => ApprovalDecision::Approve,
+        _ => ApprovalDecision::Reject,
+    };
+    if approval.status == ApprovalStatus::Rejected {
+        approval_chain::notify_rejection(deps, &instance, approval, "approval").await?;
+    }
     let (next_step_id, outcome) =
-        engine::resume_after_approval(&definition.graph, step_id, &answers, decision)?;
+        engine::resume_after_approval(&definition.graph, &approval.step_id, &answers, decision)?;
 
     apply_outcome(
         deps,
@@ -331,10 +422,20 @@ pub async fn resume_after_approval(
     .await
 }
 
+async fn step_label(deps: &Deps<'_>, approval: &PendingApproval) -> Result<String, ApiError> {
+    Ok(match approval.chain_step_id {
+        Some(id) => servcat_db::repositories::approval_chains::get_instance_step(deps.pool, id)
+            .await?
+            .map(|s| s.label.to_lowercase())
+            .unwrap_or_else(|| "approval".into()),
+        None => "approval".into(),
+    })
+}
+
 /// Drives `outcome` to the next point that needs external input (or to
 /// completion), performing whatever side effect each `Outcome` implies along
 /// the way. `step_id` is the step `outcome` was produced for/at.
-async fn apply_outcome(
+pub(crate) async fn apply_outcome(
     deps: &Deps<'_>,
     definition: &WorkflowDefinition,
     instance_id: Uuid,
@@ -364,7 +465,7 @@ async fn apply_outcome(
                 let requester = users::get_by_id(deps.pool, requester_user_id)
                     .await?
                     .ok_or(ApiError::Internal)?;
-                servcat_approvals::create_for_instance(
+                if let Err(err) = servcat_approvals::create_for_instance(
                     deps.pool,
                     deps.notifier,
                     instance_id,
@@ -373,7 +474,11 @@ async fn apply_outcome(
                     &resolution,
                     timeout_seconds,
                 )
-                .await?;
+                .await
+                {
+                    let settings = servcat_db::repositories::org_settings::get(deps.pool).await?;
+                    return Err(approval_chain::routing_error(err, &settings, &requester));
+                }
 
                 return instances::save_progress(
                     deps.pool,
@@ -387,6 +492,47 @@ async fn apply_outcome(
             }
 
             Outcome::ReadyToSubmitTicket => {
+                // The service's approval chain (if any) gates the ticket:
+                // nothing reaches IT until every step has passed.
+                let instance = instances::save_progress(
+                    deps.pool,
+                    instance_id,
+                    &step_id,
+                    &JsonValue::Object(answers.clone()),
+                    InstanceStatus::InProgress,
+                )
+                .await?
+                .ok_or(ApiError::Internal)?;
+                let requester = users::get_by_id(deps.pool, requester_user_id)
+                    .await?
+                    .ok_or(ApiError::Internal)?;
+                match approval_chain::gate(deps, &instance, &requester).await? {
+                    approval_chain::Gate::Proceed => {}
+                    approval_chain::Gate::Awaiting => {
+                        return instances::save_progress(
+                            deps.pool,
+                            instance_id,
+                            &step_id,
+                            &JsonValue::Object(answers),
+                            InstanceStatus::AwaitingApproval,
+                        )
+                        .await?
+                        .ok_or(ApiError::Internal);
+                    }
+                    approval_chain::Gate::Rejected => {
+                        return instances::save_progress(
+                            deps.pool,
+                            instance_id,
+                            &step_id,
+                            &JsonValue::Object(answers),
+                            InstanceStatus::Rejected,
+                        )
+                        .await?
+                        .ok_or(ApiError::Internal);
+                    }
+                }
+                child_requests::spawn(deps, &instance, &requester, &answers).await?;
+
                 if let Err(err) =
                     dispatch_ticket(deps, definition, instance_id, requester_user_id, &answers)
                         .await
@@ -468,12 +614,28 @@ async fn dispatch_ticket(
         .as_ref()
         .and_then(|json| serde_json::from_value(json.clone()).ok());
     let base_url = deps.app_base_url.unwrap_or("").trim_end_matches('/');
-    let text = ticket_text::build(&definition.graph, answers, self_help.as_ref(), |file| {
-        Some(format!(
-            "{base_url}/requests/{instance_id}/files/{}",
-            file.upload_id
-        ))
-    });
+    let timezone = servcat_db::repositories::org_settings::get(deps.pool)
+        .await?
+        .timezone;
+    let trail: Vec<String> = approval_chain::trail(deps.pool, instance_id)
+        .await?
+        .iter()
+        .map(|entry| entry.line(&timezone))
+        .collect();
+    let children = child_requests::summary_lines(deps.pool, instance_id).await?;
+    let text = ticket_text::build(
+        &definition.graph,
+        answers,
+        self_help.as_ref(),
+        &trail,
+        &children,
+        |file| {
+            Some(format!(
+                "{base_url}/requests/{instance_id}/files/{}",
+                file.upload_id
+            ))
+        },
+    );
 
     // Tera fails a template on an undefined variable, and an optional
     // field left blank (or hidden by its `show_if`) isn't stored at all --

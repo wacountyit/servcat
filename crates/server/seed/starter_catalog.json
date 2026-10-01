@@ -6,7 +6,7 @@
     "icon": "👤",
     "summary": "Set up a new employee's user account, email, and basic system access before their start date.",
     "description": "Request this when a new employee is joining your team and needs a user account, email address, and standard access to get started. IT will create the account and coordinate with you so everything is ready on day one.",
-    "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in", "The desk phone, work cell phone, computer, and door or camera access you select, each listed in the ticket as its own task for the team that provides it"],
+    "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in", "The computer, desk phone, and work cell phone you select, each opened as its own linked request that goes through that equipment's approvals (including the department head)", "Door or camera access, if you select it, listed in the ticket as a task for Security & Physical Access"],
     "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Equipment beyond the standard computer and phone -- see the Workstations & Devices or Telephone & Mobile categories"],
     "needed": ["The new employee's full legal name and start date", "Their position title, department, and manager", "Which accounts, phones, computer, and door or camera access they need", "A photo of the employee for their ID badge"],
     "keywords": ["new hire", "onboarding", "new user", "new account", "employee setup"],
@@ -32,12 +32,12 @@
         "fields": [
           {"field_key": "needs_email", "label": "Email account", "input_type": "yes_no"},
           {"field_key": "needs_incode", "label": "Incode account", "input_type": "yes_no"},
-          {"field_key": "needs_desk_phone", "label": "Desk phone", "input_type": "yes_no", "queue": "Telephone & Mobile"},
+          {"field_key": "needs_desk_phone", "label": "Desk phone", "input_type": "yes_no", "child_service": "new-telephone-request"},
           {"field_key": "provides_mobile_number", "label": "Will the employee provide their own mobile phone number?", "input_type": "yes_no"},
           {"field_key": "mobile_number", "label": "Employee's mobile phone number", "input_type": "text", "show_if": {"field": "provides_mobile_number", "equals": true}},
-          {"field_key": "needs_work_cell", "label": "Work cell phone", "input_type": "yes_no", "queue": "Telephone & Mobile"},
-          {"field_key": "computer_desktop", "label": "Computer, desktop", "input_type": "checkbox", "queue": "Workstations & Devices"},
-          {"field_key": "computer_laptop", "label": "Computer, laptop", "input_type": "checkbox", "queue": "Workstations & Devices"},
+          {"field_key": "needs_work_cell", "label": "Work cell phone", "input_type": "yes_no", "child_service": "new-mobile-device-request"},
+          {"field_key": "computer_desktop", "label": "Computer, desktop", "input_type": "checkbox", "child_service": "new-computer-request"},
+          {"field_key": "computer_laptop", "label": "Computer, laptop", "input_type": "checkbox", "child_service": "new-computer-request"},
           {"field_key": "door_camera_access", "label": "Door and/or camera access", "input_type": "checkbox", "queue": "Security & Physical Access"},
           {"field_key": "door_camera_areas", "label": "Which doors, areas, or cameras?", "input_type": "text_area", "show_if": {"field": "door_camera_access", "equals": true}, "queue": "Security & Physical Access"}
         ]
@@ -51,11 +51,18 @@
       {"field_key": "notes", "label": "Anything else we should know? (optional)", "input_type": "text_area", "required": false, "options": []}
     ],
     "previous_field_keys": ["employee_name", "start_date", "job_title", "department", "manager_name", "notes"],
-    "previous_details": {
-      "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in"],
-      "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Physical equipment like a computer or phone -- see the Workstations & Devices or Telephone & Mobile categories"],
-      "needed": ["The new employee's full legal name", "Their start date", "Their job title and department", "Their manager's name"]
-    }
+    "previous_details": [
+      {
+        "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in"],
+        "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Physical equipment like a computer or phone -- see the Workstations & Devices or Telephone & Mobile categories"],
+        "needed": ["The new employee's full legal name", "Their start date", "Their job title and department", "Their manager's name"]
+      },
+      {
+        "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in", "The desk phone, work cell phone, computer, and door or camera access you select, each listed in the ticket as its own task for the team that provides it"],
+        "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Equipment beyond the standard computer and phone -- see the Workstations & Devices or Telephone & Mobile categories"],
+        "needed": ["The new employee's full legal name and start date", "Their position title, department, and manager", "Which accounts, phones, computer, and door or camera access they need", "A photo of the employee for their ID badge"]
+      }
+    ]
   },
   {
     "slug": "employee-account-deactivation",
@@ -91,11 +98,13 @@
       }
     ],
     "previous_field_keys": ["employee_name", "last_day", "forward_email_to", "special_instructions"],
-    "previous_details": {
-      "included": ["Deactivating the user account and email", "Removing access to company systems", "Forwarding or archiving email if requested"],
-      "not_included": ["Deleting the account outright -- accounts are disabled, not erased, so records stay intact", "Equipment return -- coordinate that separately with your department"],
-      "needed": ["The departing employee's name", "Their last working day", "Whether email should be forwarded and to whom", "Any special handling instructions"]
-    }
+    "previous_details": [
+      {
+        "included": ["Deactivating the user account and email", "Removing access to company systems", "Forwarding or archiving email if requested"],
+        "not_included": ["Deleting the account outright -- accounts are disabled, not erased, so records stay intact", "Equipment return -- coordinate that separately with your department"],
+        "needed": ["The departing employee's name", "Their last working day", "Whether email should be forwarded and to whom", "Any special handling instructions"]
+      }
+    ]
   },
   {
     "slug": "emergency-account-deactivation",
@@ -547,6 +556,7 @@
     "name": "New Computer Request",
     "category": "Workstations & Devices",
     "icon": "💻",
+    "department_head_approval": true,
     "summary": "Request a new desktop or laptop computer.",
     "description": "Use this to request a new computer for a new employee, a new role, or a business need not covered by an existing device. New computers involve a purchase, so this goes through budget approval before ordering.",
     "included": ["Ordering, configuring, and delivering the new computer", "Standard software setup"],
@@ -571,6 +581,7 @@
     "name": "Hardware Upgrade Request (memory, storage, etc.)",
     "category": "Workstations & Devices",
     "icon": "🧩",
+    "department_head_approval": true,
     "summary": "Request a hardware upgrade for an existing computer, like more memory or storage.",
     "description": "Use this if your current computer is running slow or out of storage and could benefit from a memory, storage, or other internal hardware upgrade, rather than a full replacement.",
     "included": ["Evaluation of whether an upgrade is possible for your device", "Installing the approved upgrade"],
@@ -627,6 +638,7 @@
     "name": "Peripherals and Accessories (monitor, keyboard, headset, docking station)",
     "category": "Workstations & Devices",
     "icon": "🖱️",
+    "department_head_approval": true,
     "summary": "Request a monitor, keyboard, mouse, headset, docking station, or similar accessory.",
     "description": "Use this to request a standard workstation accessory, such as an additional monitor, a replacement keyboard or mouse, a headset, or a docking station.",
     "included": ["The requested accessory", "Basic setup help"],
@@ -709,6 +721,7 @@
     "name": "Computer Refresh / Replacement",
     "category": "Workstations & Devices",
     "icon": "🔁",
+    "department_head_approval": true,
     "summary": "Request a routine replacement for an aging computer.",
     "description": "Use this when your current computer has reached the end of its normal useful life and needs to be replaced with a new one, rather than repaired.",
     "included": ["A new computer to replace the old one", "Transferring your files and settings", "Retiring the old device"],
@@ -872,6 +885,7 @@
     "name": "New Printer Request",
     "category": "Printing, Copying & Scanning",
     "icon": "🖨️",
+    "department_head_approval": true,
     "summary": "Request a new printer for your team or area.",
     "description": "Use this when your area doesn't have a suitable printer nearby and needs a new one installed. New printers involve a purchase, so this goes through budget approval.",
     "included": ["Evaluating printing needs", "Purchasing and installing a new printer", "Connecting it to the network"],
@@ -915,6 +929,7 @@
     "name": "New Copier Request",
     "category": "Printing, Copying & Scanning",
     "icon": "📀",
+    "department_head_approval": true,
     "summary": "Request a new copier for your team or area.",
     "description": "Use this when your area needs a new copier installed. This is a larger equipment purchase, so it goes through budget approval and typically takes longer to fulfill than most requests.",
     "included": ["Evaluating copying needs", "Purchasing and installing a new copier"],
@@ -958,6 +973,7 @@
     "name": "New Scanner Request",
     "category": "Printing, Copying & Scanning",
     "icon": "🖨",
+    "department_head_approval": true,
     "summary": "Request a new scanner for your team or area.",
     "description": "Use this when your area needs a dedicated scanner installed. New scanners involve a purchase, so this goes through budget approval.",
     "included": ["Evaluating scanning needs", "Purchasing and installing a new scanner"],
@@ -980,6 +996,7 @@
     "name": "New Telephone Request",
     "category": "Telephone & Mobile",
     "icon": "☎️",
+    "department_head_approval": true,
     "summary": "Request a new desk phone or IP phone for an office or desk.",
     "description": "Use this to request a new telephone -- typically an IP phone, which is a phone that makes calls over the network instead of a traditional phone line -- for a new desk or employee.",
     "included": ["A new phone", "Installation and a working phone line/extension"],
@@ -1044,6 +1061,7 @@
     "name": "New Mobile Device Request",
     "category": "Telephone & Mobile",
     "icon": "📱",
+    "department_head_approval": true,
     "summary": "Request a work-issued mobile phone or tablet.",
     "description": "Use this to request a new work-issued mobile phone or tablet for business use. Mobile devices involve a purchase and an ongoing service line, so this goes through budget approval.",
     "included": ["A new mobile device", "Setup of work email and required apps", "An active service line"],
@@ -1091,6 +1109,7 @@
     "name": "New Audio/Visual Request",
     "category": "Audio/Visual & Collaboration",
     "icon": "🎥",
+    "department_head_approval": true,
     "summary": "Request new audio/visual equipment for a room or area.",
     "description": "Use this to request new audio/visual (AV) equipment, such as a display, projector, or sound system, permanently installed in a room.",
     "included": ["Evaluating the room's AV needs", "Purchasing and installing the equipment"],

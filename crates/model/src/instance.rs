@@ -43,6 +43,8 @@ pub struct WorkflowInstance {
     pub id: Id,
     pub workflow_definition_id: Id,
     pub catalog_item_id: Id,
+    /// Set on a request spawned by another one (see `FormField::child_service`).
+    pub parent_instance_id: Option<Id>,
     pub requester_user_id: Id,
     pub status: InstanceStatus,
     pub current_step_id: String,

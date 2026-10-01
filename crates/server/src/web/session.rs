@@ -82,7 +82,7 @@ pub async fn require_session(
 }
 
 async fn valid_user_for_access_token(state: &AppState, token: &str) -> Option<User> {
-    let (user_id, _role) = auth::verify_access_token(&state.config, token).ok()?;
+    let user_id = auth::verify_access_token(&state.config, token).ok()?;
     let user = users::get_by_id(&state.pool, user_id).await.ok()??;
     user.is_active.then_some(user)
 }

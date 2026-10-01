@@ -4,34 +4,67 @@
 <h1>Departments</h1>
 {% include "admin/_subnav.html" %}
 
-<table>
-  <thead><tr><th>Name</th><th>Parent</th><th></th></tr></thead>
-  <tbody>
-    {% for d in departments %}
-    <tr>
-      <td colspan="2">
-        <form method="post" action="/admin/departments/{{ d.id }}/update" class="row-form">
-          <input type="text" name="name" value="{{ d.name }}" required>
-          <select name="parent_department_id">
-            <option value="">(none)</option>
-            {% for p in departments %}
-            {% if p.id != d.id %}
-            <option value="{{ p.id }}" {% if d.parent_department_id|is_selected_parent(p.id) %}selected{% endif %}>{{ p.name }}</option>
-            {% endif %}
-            {% endfor %}
-          </select>
-          <button type="submit" class="secondary">Save</button>
-        </form>
-      </td>
-      <td>
-        <form method="post" action="/admin/departments/{{ d.id }}/delete" class="inline-form">
-          <button type="submit" class="danger">Delete</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{% if let Some(err) = error %}
+<p class="alert alert-error" role="alert">{{ err }}</p>
+{% endif %}
+<p class="hint">
+  A department's head approves its members' department-head approval steps. Only users holding
+  the Department head role (set on the <a href="/admin/users">Users</a> page) can be a head. The
+  delegate covers those approvals while delegation is turned on.
+</p>
+
+{% for row in rows %}
+<section class="card" aria-labelledby="dept-{{ row.department.id }}">
+  <h2 id="dept-{{ row.department.id }}" style="margin-top:0">{{ row.department.name }}</h2>
+  <form method="post" action="/admin/departments/{{ row.department.id }}/update" class="row-form">
+    <label>Name <input type="text" name="name" value="{{ row.department.name }}" required></label>
+    <label>Parent department
+      <select name="parent_department_id">
+        <option value="">(none)</option>
+        {% for p in departments %}
+        {% if p.id != row.department.id %}
+        <option value="{{ p.id }}" {% if row.department.parent_department_id|is_selected_parent(p.id) %}selected{% endif %}>{{ p.name }}</option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+
+  <form method="post" action="/admin/departments/{{ row.department.id }}/head" class="row-form" style="margin-top:10px">
+    <label>Department head
+      <select name="head_user_id">
+        <option value="">(none)</option>
+        {% for p in head_candidates %}
+        <option value="{{ p.id }}" {% if row.department.head_user_id|is_selected_parent(p.id) %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Delegate
+      <select name="delegate_user_id">
+        <option value="">(none)</option>
+        {% for p in active_users %}
+        <option value="{{ p.id }}" {% if row.department.delegate_user_id|is_selected_parent(p.id) %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="choice"><input type="checkbox" name="delegation_active" value="true" {% if row.department.delegation_active %}checked{% endif %}> Delegation active (head is out)</label>
+    <button type="submit" class="secondary">Save head</button>
+  </form>
+  {% if row.head_name.is_none() %}<p class="alert alert-warning" style="margin-top:10px">No head assigned: department-head approvals for this department's members can't be routed (they go to the fallback approver group, if one is set).</p>{% endif %}
+
+  <details style="margin-top:10px">
+    <summary>{{ row.members.len() }} member(s)</summary>
+    {% if row.members.is_empty() %}<p class="hint">Nobody is assigned to this department.</p>{% else %}
+    <ul>{% for m in row.members %}<li>{{ m }}</li>{% endfor %}</ul>
+    {% endif %}
+  </details>
+
+  <form method="post" action="/admin/departments/{{ row.department.id }}/delete" class="inline-form" style="margin-top:10px">
+    <button type="submit" class="danger">Delete department</button>
+  </form>
+</section>
+{% endfor %}
 
 <h2>Add a department</h2>
 <div class="card">

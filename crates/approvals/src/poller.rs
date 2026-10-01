@@ -46,6 +46,7 @@ async fn poll_once(
             approval.id,
             ApprovalStatus::Expired,
             Some("auto-expired: approval timeout reached"),
+            None,
         )
         .await?;
 

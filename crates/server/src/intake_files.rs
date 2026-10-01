@@ -15,7 +15,7 @@ use servcat_db::{
     },
 };
 use servcat_model::{
-    FileAnswer, InputType, InstanceStatus, IntakeUpload, MAX_INTAKE_UPLOAD_BYTES, Role, User,
+    FileAnswer, InputType, InstanceStatus, IntakeUpload, MAX_INTAKE_UPLOAD_BYTES, User,
 };
 use servcat_workflow_engine::{FieldError, validate::check_file};
 use uuid::Uuid;
@@ -184,8 +184,12 @@ pub async fn load_for_viewer(
         .await?
         .ok_or_else(not_found)?;
     let is_owner = instance.requester_user_id == viewer.id;
-    let is_staff = matches!(viewer.role, Role::Admin | Role::Agent);
-    if !is_owner && !is_staff {
+    let is_staff = viewer.is_staff();
+    if !is_owner
+        && !is_staff
+        && !servcat_db::repositories::approvals::is_involved_approver(pool, instance_id, viewer.id)
+            .await?
+    {
         return Err(ApiError::Forbidden);
     }
     let upload = intake_uploads::get_by_id(pool, upload_id)

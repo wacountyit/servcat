@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Approval routing - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Approval routing</h1>
+{% include "admin/_subnav.html" %}
+
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
+{% if let Some(msg) = message %}<p class="alert alert-success" role="status">{{ msg }}</p>{% endif %}
+
+<section class="card" id="issues" aria-labelledby="issues-heading">
+  <h2 id="issues-heading" style="margin-top:0">Users whose approvals can't be routed</h2>
+  {% if report.users.is_empty() %}
+  <p>Every active user has a working manager and department-head route.</p>
+  {% else %}
+  <p class="hint">
+    {% if report.fallback_configured %}Their requests currently go to the fallback approver group instead.{% else %}Requests from these users fail with "can't be routed for approval" until this is fixed, because no fallback approver group is set below.{% endif %}
+    Check the users to fix, then choose a department and/or manager.
+  </p>
+  <form method="post" action="/admin/routing/bulk" class="stacked-form">
+    <table>
+      <thead><tr><th scope="col"><span class="visually-hidden">Select</span></th><th scope="col">User</th><th scope="col">Problem</th></tr></thead>
+      <tbody>
+        {% for issue in report.users %}
+        <tr>
+          <td><input type="checkbox" name="user" value="{{ issue.user.id }}" id="fix-{{ issue.user.id }}" aria-label="Select {{ issue.user.display_name }}"></td>
+          <td><label for="fix-{{ issue.user.id }}" style="display:inline">{{ issue.user.display_name }}</label> <span class="hint">{{ issue.user.email }}</span></td>
+          <td>{% for p in issue.problems %}<div>{{ p.detail }}</div>{% endfor %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="row-form">
+      <label>Set department
+        <select name="department_id">
+          <option value="">(no change)</option>
+          {% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Set manager
+        <select name="manager_user_id">
+          <option value="">(no change)</option>
+          {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="primary">Apply to checked users</button>
+    </div>
+  </form>
+  {% endif %}
+  {% if !report.departments.is_empty() %}
+  <h3>Departments without a usable head</h3>
+  <ul>
+    {% for d in report.departments %}<li>{{ d.name }}: {{ d.detail }} -- <a href="/admin/departments">assign one</a></li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section class="card" id="settings" aria-labelledby="settings-heading">
+  <h2 id="settings-heading" style="margin-top:0">Fallback, escalation, and reminders</h2>
+  <form method="post" action="/admin/routing/settings" class="stacked-form">
+    <label>Fallback approver group
+      <select name="fallback_approver_group_id">
+        <option value="">(none -- requests that can't be routed are refused)</option>
+        {% for g in fallback_groups %}<option value="{{ g.id }}" {% if g.selected %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="hint">When a requester's manager, department, or department head is missing, the approval goes to this group's members instead of failing, with the reason recorded on the request.</p>
+    <label>Who requesters should contact about routing problems
+      <input type="text" name="support_contact" value="{{ support_contact }}" placeholder="e.g. the IT Service Desk at ext. 1234">
+    </label>
+    <label>When the requester is their own department head
+      <select name="head_self_escalation">
+        <option value="parent_department" {% if escalate_to_parent %}selected{% endif %}>Ask the parent department's head (then the fallback group)</option>
+        <option value="fallback_group" {% if !escalate_to_parent %}selected{% endif %}>Ask the fallback group</option>
+      </select>
+    </label>
+    <div class="row-form">
+      <label>Remind approvers after (days) <input type="number" name="approval_reminder_days" min="1" max="365" value="{{ approval_reminder_days }}" required></label>
+      <label class="choice"><input type="checkbox" name="escalate_to_delegate" value="true" {% if escalate_to_delegate %}checked{% endif %}> Also offer a waiting department-head approval to the department's delegate</label>
+    </div>
+    <div><button type="submit" class="primary">Save routing settings</button></div>
+  </form>
+</section>
+
+<section id="groups" aria-labelledby="groups-heading">
+  <h2 id="groups-heading">Approver groups</h2>
+  <p class="hint">finance, security, and data_owner back those approval step types; any other group can be used as a <code>group:&lt;name&gt;</code> step or as the fallback group. Any one active member may decide a group step.</p>
+  {% for g in groups %}
+  <div class="card">
+    <h3 style="margin-top:0">{{ g.group.name }}</h3>
+    {% if let Some(desc) = g.group.description %}<p class="hint">{{ desc }}</p>{% endif %}
+    {% if g.members.is_empty() %}<p class="alert alert-warning">No members: approval steps that use this group can't be routed.</p>{% else %}
+    <ul>
+      {% for m in g.members %}
+      <li>{{ m.display_name }}{% if !m.is_active %} <span class="hint">(deactivated)</span>{% endif %}
+        <form method="post" action="/admin/routing/groups/{{ g.group.id }}/members/{{ m.id }}/remove" class="inline-form">
+          <button type="submit" class="link-button" aria-label="Remove {{ m.display_name }} from {{ g.group.name }}">Remove</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/admin/routing/groups/{{ g.group.id }}/members" class="row-form">
+      <label>Add member
+        <select name="user_id" required>
+          {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="secondary">Add</button>
+    </form>
+  </div>
+  {% endfor %}
+  <div class="card">
+    <h3 style="margin-top:0">New group</h3>
+    <form method="post" action="/admin/routing/groups" class="row-form">
+      <label>Name <input type="text" name="name" required pattern="[a-z0-9_\-]{1,100}" placeholder="it_approvers"></label>
+      <label>Description <input type="text" name="description"></label>
+      <button type="submit" class="primary">Create group</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

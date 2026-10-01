@@ -121,7 +121,7 @@ via a session cookie instead, and isn't listed here.
 | GET | `/api/users/me` | user | current user's profile |
 | GET | `/api/users` | admin | list users |
 | POST | `/api/users` | admin | create a user (local or pre-provisioned for SSO) |
-| PATCH | `/api/users/{id}` | admin | update a user |
+| PATCH | `/api/users/{id}` | admin | update a user; `roles` replaces their role set (legacy single `role` still accepted) |
 | POST | `/api/users/{id}/deactivate` | admin | deactivate a user and revoke their sessions |
 | GET | `/api/departments` | user | list departments |
 | POST | `/api/departments` | admin | create a department |
@@ -147,8 +147,15 @@ via a session cookie instead, and isn't listed here.
 | POST | `/api/instances/{id}/answers` | user | `{field_key, value}` for a question step or `{values: {...}}` for a group step; 422 with `field_errors` on validation failure |
 | POST | `/api/instances/{id}/uploads/{field_key}` | user | attach a file (raw body, optional `X-Filename`) to a `file` field on the current step; submit the returned `upload_id` as its answer |
 | GET | `/api/instances/{id}/files/{upload_id}` | user | download an attachment (requester/agent/admin only) |
-| GET | `/api/approvals` | user | pending approvals assigned to you |
-| POST | `/api/approvals/{id}/decide` | user | approve or reject |
+| GET | `/api/approvals` | user | approvals you may decide now (yours, plus a head's while you're their active delegate) |
+| POST | `/api/approvals/{id}/decide` | user | approve or reject (`comment` required to reject; never your own request) |
+| GET/PUT | `/api/catalog/{id}/approval-steps` | user/admin | a service's approval chain, e.g. `{"steps": ["manager", "department_head", "finance"]}` |
+| PATCH | `/api/departments/{id}/head` | admin | set head, delegate, `delegation_active` |
+| GET | `/api/departments/{id}/members` | admin | users in the department |
+| GET | `/api/admin/routing-issues` | admin | users/departments whose approvals can't be routed, by reason |
+| PUT | `/api/admin/routing-settings` | admin | fallback group, support contact, head escalation, reminder days, delegate escalation |
+| GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
+| PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
 | GET | `/api/audit-log` | admin | paginated audit trail (`?page=`, `?page_size=`, newest first) |
 
 ## Authentication
@@ -347,6 +354,38 @@ version. Views, completions, submissions and bypasses are recorded in
 The starter catalog seeds nine troubleshooting items and three urgent ones.
 On an existing install, "Load starter catalog" applies these upgrades once
 per item, skipping anything an admin has changed (see `catalog_seed`).
+
+### Roles, departments, and approval chains
+
+A user holds any combination of roles (`approver`, `department_head`,
+`agent`, `admin`; everyone is implicitly a `requester`), stored in
+`user_roles`; permissions are the union, and every check is "has role X"
+on the server. Roles are re-read on every request, so a change applies
+immediately. The last active admin can't be demoted or deactivated, and
+`department_head` can't be revoked from someone who still heads a
+department.
+
+Each department has a head (who must hold `department_head`) and an
+optional delegate, who covers the head's approvals while delegation is on.
+A service's approvals are an ordered chain (`manager`, `department_head`,
+`finance`, `security`, `data_owner`, `group:<name>`; edit at
+`/admin/catalog/{id}/approvals`), and its ticket is only dispatched once
+every step approves; until then the requester sees "Pending approval:
+<step>". A rejection needs a reason, ends the request, and emails the
+requester. The trail is shown on the request and included in the ticket.
+Nobody approves their own request: a head requesting something escalates to
+the parent department's head (or the fallback group), and a step whose
+approver already approved an earlier step is skipped. Steps pending longer
+than the reminder setting get one reminder and, optionally, go to the
+delegate. The catalog's approval label is generated from the chain.
+
+When an approver can't be resolved, the request goes to the fallback
+approver group (set at `/admin/routing`); without one it's refused with a
+409 naming the specific reason (shown to staff; requesters see who to
+contact). `/admin/routing` (and `GET /api/admin/routing-issues`) lists
+users whose manager, department, or department head is missing, with a bulk
+fix. A fresh install's bootstrap admin has no manager or department, so its
+requests need routing set up first -- or start with `SEED_DEMO_DATA=true`.
 
 Since AD-group-to-role mapping isn't implemented, a user's `role` (and
 therefore which admin pages they can reach) is a plain column set by another

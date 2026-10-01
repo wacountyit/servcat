@@ -57,10 +57,14 @@ pub async fn authenticate_local(
     Ok(user)
 }
 
+/// `roles` is informational only (for a client deciding what to show):
+/// every request re-loads the user, roles included, from the database (see
+/// `AuthUser`), so a role change applies on the very next request without
+/// waiting for the token to expire or the user to sign in again.
 #[derive(Debug, Serialize, Deserialize)]
 struct Claims {
     sub: Uuid,
-    role: Role,
+    roles: Vec<Role>,
     exp: i64,
     iat: i64,
 }
@@ -87,7 +91,7 @@ pub fn issue_access_token(
     let now = Utc::now();
     let claims = Claims {
         sub: user.id,
-        role: user.role,
+        roles: user.roles.granted().to_vec(),
         iat: now.timestamp(),
         exp: (now + ChronoDuration::from_std(config.access_token_ttl).unwrap()).timestamp(),
     };
@@ -102,14 +106,14 @@ pub fn issue_access_token(
 pub(crate) fn verify_access_token(
     config: &crate::config::AppConfig,
     token: &str,
-) -> Result<(Uuid, Role), ApiError> {
+) -> Result<Uuid, ApiError> {
     let data = decode::<Claims>(
         token,
         &DecodingKey::from_secret(config.jwt_signing_secret.as_bytes()),
         &Validation::default(),
     )
     .map_err(|_| ApiError::Unauthorized)?;
-    Ok((data.claims.sub, data.claims.role))
+    Ok(data.claims.sub)
 }
 
 fn sha256_hex(raw: &str) -> String {
@@ -298,8 +302,10 @@ pub async fn redeem_password_reset_token(pool: &Pool, raw_token: &str) -> Result
 pub struct AuthUser(pub User);
 
 impl AuthUser {
+    /// Passes if the user holds *any* of `allowed` (permissions are the
+    /// union of every role they hold).
     pub fn require_role(&self, allowed: &[Role]) -> Result<(), ApiError> {
-        if allowed.contains(&self.0.role) {
+        if self.0.has_any_role(allowed) {
             Ok(())
         } else {
             Err(ApiError::Forbidden)
@@ -319,7 +325,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .await
             .map_err(|_| ApiError::Unauthorized)?;
 
-        let (user_id, _role) = verify_access_token(&state.config, bearer.token())?;
+        let user_id = verify_access_token(&state.config, bearer.token())?;
 
         let user = users::get_by_id(&state.pool, user_id)
             .await

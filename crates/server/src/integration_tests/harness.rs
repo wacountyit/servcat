@@ -26,10 +26,34 @@ use crate::{
 
 pub type Captured = Arc<Mutex<Vec<(String, JsonValue)>>>;
 
+/// Records every notification instead of sending it: `approval:<email>`,
+/// `reminder:<email>`, `rejected:<email>:<reason>`.
+#[derive(Default)]
+pub struct RecordingNotifier(pub Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl servcat_approvals::ApprovalNotifier for RecordingNotifier {
+    async fn notify_new_approval(&self, ctx: &servcat_approvals::NewApprovalNotification<'_>) {
+        let kind = if ctx.reminder { "reminder" } else { "approval" };
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{kind}:{}", ctx.approver.email));
+    }
+
+    async fn notify_rejected(&self, ctx: &servcat_approvals::RejectionNotification<'_>) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("rejected:{}:{}", ctx.requester.email, ctx.reason));
+    }
+}
+
 pub struct TestApp {
     pub state: AppState,
     pub router: Router,
     pub captured: Captured,
+    pub notifications: Arc<RecordingNotifier>,
     admin_pool: Pool,
     db_name: String,
 }
@@ -92,11 +116,16 @@ impl TestApp {
             },
             smtp: None,
             app_base_url: Some("https://servcat.example".into()),
+            demo_user_password: None,
         };
+        crate::routing_admin::ensure_default_groups(&pool)
+            .await
+            .expect("default approver groups");
+        let notifications = Arc::new(RecordingNotifier::default());
         let state = AppState {
             pool,
             connectors: Arc::new(ConnectorRegistry::from_config(&config.connectors)),
-            notifier: servcat_approvals::default_notifier(),
+            notifier: notifications.clone(),
             mailer: None,
             uploads_dir,
             sso: None,
@@ -107,6 +136,7 @@ impl TestApp {
             state,
             router,
             captured,
+            notifications,
             admin_pool,
             db_name,
         })
@@ -125,25 +155,45 @@ impl TestApp {
     }
 
     pub async fn user(&self, role: Role) -> (User, String) {
+        self.user_with(&[role], None, None, "Test User").await
+    }
+
+    pub async fn user_with(
+        &self,
+        roles: &[Role],
+        department_id: Option<Uuid>,
+        manager_user_id: Option<Uuid>,
+        name: &str,
+    ) -> (User, String) {
         let user = users::create(
             self.pool(),
             &NewUser {
                 email: format!("{}@example.com", Uuid::new_v4().simple()),
-                display_name: "Test User".into(),
+                display_name: name.into(),
                 password: None,
                 external_idp_subject: None,
-                department_id: None,
-                manager_user_id: None,
-                role,
+                department_id,
+                manager_user_id,
+                roles: roles.to_vec(),
+                role: None,
             },
             None,
         )
         .await
         .unwrap();
-        let (token, _) = crate::auth::issue_token_pair(&self.state, &user)
-            .await
-            .unwrap();
+        let token = self.token(&user).await;
         (user, token)
+    }
+
+    pub async fn token(&self, user: &User) -> String {
+        crate::auth::issue_token_pair(&self.state, user)
+            .await
+            .unwrap()
+            .0
+    }
+
+    pub fn notified(&self) -> Vec<String> {
+        self.notifications.0.lock().unwrap().clone()
     }
 
     pub async fn request(

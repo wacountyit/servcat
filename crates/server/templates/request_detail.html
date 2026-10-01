@@ -90,7 +90,26 @@
 </div>
 <script src="/static/intake_form.js" defer></script>
 {% else if instance.status.as_str() == "awaiting_approval" %}
-<p class="card">This request is waiting on an approver's decision.</p>
+<p class="card"><strong>Pending approval{% if let Some(step) = pending_approval %}: {{ step }}{% endif %}.</strong> Nothing goes to IT until every approval step has passed.</p>
+{% endif %}
+
+{% if let Some(parent) = parent_request %}
+<p class="hint">Opened automatically from <a href="/requests/{{ parent }}">another request</a>; it goes through this service's own approvals.</p>
+{% endif %}
+
+{% if !approval_trail.is_empty() %}
+<h2>Approvals</h2>
+<ol class="approval-trail">
+  {% for line in approval_trail %}<li>{{ line }}</li>{% endfor %}
+</ol>
+{% endif %}
+
+{% if !child_requests.is_empty() %}
+<h2>Linked requests</h2>
+<p class="hint">Opened from this request; each goes through its own approvals.</p>
+<ul>
+  {% for (child_id, line) in child_requests %}<li><a href="/requests/{{ child_id }}">{{ line }}</a></li>{% endfor %}
+</ul>
 {% endif %}
 
 {% if let Some(ticket) = ticket %}

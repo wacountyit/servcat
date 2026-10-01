@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Approvals: {{ item.name }} - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Approval steps: {{ item.name }}</h1>
+{% include "admin/_subnav.html" %}
+<p class="hint"><a href="/admin/catalog">&larr; Back to catalog</a> &middot; <a href="/admin/catalog/{{ item.id }}/edit">Edit item details</a></p>
+
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
+
+<div class="card">
+  <p style="margin-top:0">Requesters see: <strong>{{ label }}</strong></p>
+  <p class="hint">
+    Steps run in order. The ticket is only sent to IT after every step approves; a rejection at any
+    step ends the request. Requests already in progress keep the steps they started with. A step
+    whose approver already approved an earlier step is skipped automatically, and nobody is ever
+    asked to approve their own request.
+  </p>
+  {% if steps.is_empty() %}
+  <p>No approval steps: requests go straight to IT{% if item.approval_label.is_some() %} (unless the service's workflow has its own approval steps){% endif %}.</p>
+  {% else %}
+  <ol class="approval-trail">
+    {% for s in steps %}
+    <li>
+      <strong>{{ s.label }}</strong> <code>{{ s.code }}</code>
+      <span class="row-form" style="display:inline-flex; margin-left:8px">
+        <form method="post" action="/admin/catalog/{{ item.id }}/approvals/{{ s.index }}/move" class="inline-form">
+          <input type="hidden" name="direction" value="up">
+          <button type="submit" class="secondary" {% if s.is_first %}disabled{% endif %} aria-label="Move {{ s.label }} up">&uarr;</button>
+        </form>
+        <form method="post" action="/admin/catalog/{{ item.id }}/approvals/{{ s.index }}/move" class="inline-form">
+          <input type="hidden" name="direction" value="down">
+          <button type="submit" class="secondary" {% if s.is_last %}disabled{% endif %} aria-label="Move {{ s.label }} down">&darr;</button>
+        </form>
+        <form method="post" action="/admin/catalog/{{ item.id }}/approvals/{{ s.index }}/remove" class="inline-form">
+          <button type="submit" class="danger" aria-label="Remove {{ s.label }}">Remove</button>
+        </form>
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Add a step</h2>
+  <form method="post" action="/admin/catalog/{{ item.id }}/approvals/add" class="row-form">
+    <label>Step
+      <select name="step">
+        {% for (value, label) in step_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        {% for g in groups %}<option value="group:{{ g }}">Group: {{ g }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="primary">Add step</button>
+  </form>
+  <p class="hint">Finance, security, and data owner steps go to those approver groups; manage groups on the <a href="/admin/routing#groups">Approval routing</a> page.</p>
+</div>
+{% endblock %}

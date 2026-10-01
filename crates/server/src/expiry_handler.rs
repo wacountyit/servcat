@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use servcat_approvals::ExpiredApprovalHandler;
-use servcat_model::{ApprovalDecision, PendingApproval};
+use servcat_model::PendingApproval;
 
 use crate::{orchestrator, state::AppState};
 
@@ -13,13 +13,13 @@ pub struct ServerExpiryHandler(pub AppState);
 impl ExpiredApprovalHandler for ServerExpiryHandler {
     async fn handle_expired(&self, approval: PendingApproval) {
         let deps = orchestrator::Deps::from_state(&self.0);
-        let result = orchestrator::resume_after_approval(
-            &deps,
-            approval.workflow_instance_id,
-            &approval.step_id,
-            ApprovalDecision::Reject,
-        )
-        .await;
+        // The poller passes the row as it was before flipping it to
+        // `expired`; anything but `approved` resumes down the reject path.
+        let expired = PendingApproval {
+            status: servcat_model::ApprovalStatus::Expired,
+            ..approval.clone()
+        };
+        let result = orchestrator::resume_after_approval(&deps, &expired, None).await;
 
         if let Err(err) = result {
             tracing::error!(

@@ -126,7 +126,11 @@ fn build_groups(items: Vec<ServiceCatalogItem>) -> (Vec<CategoryGroup>, Vec<Stri
 
 async fn show(State(state): State<AppState>, WebUser(user): WebUser) -> Result<Response, WebError> {
     let layout = Layout::load(&state, &user, "catalog").await?;
-    let items = catalog::list(&state.pool, false).await?;
+    let mut items = catalog::list(&state.pool, false).await?;
+    let chains = servcat_db::repositories::approval_chains::all_service_steps(&state.pool).await?;
+    for item in &mut items {
+        apply_chain_label(item, chains.get(&item.id).map(Vec::as_slice));
+    }
     let has_items = !items.is_empty();
     let (groups, categories) = build_groups(items);
     Ok(html(CatalogTemplate {
@@ -263,6 +267,18 @@ struct CatalogItemTemplate {
     self_help: Option<SelfHelpPanel>,
 }
 
+/// Shows the label generated from the service's approval chain, so the
+/// catalog can never drift from what actually happens; a service without a
+/// chain keeps its stored label (its workflow may have its own approvals).
+fn apply_chain_label(
+    item: &mut ServiceCatalogItem,
+    chain: Option<&[servcat_model::ApprovalStepSpec]>,
+) {
+    if let Some(steps) = chain.filter(|s| !s.is_empty()) {
+        item.approval_label = Some(servcat_model::chain_label(steps));
+    }
+}
+
 async fn active_item(state: &AppState, id: Uuid) -> Result<ServiceCatalogItem, WebError> {
     Ok(catalog::get_by_id(&state.pool, id)
         .await?
@@ -275,7 +291,7 @@ async fn active_item(state: &AppState, id: Uuid) -> Result<ServiceCatalogItem, W
 async fn render_item(
     state: &AppState,
     user: &User,
-    item: ServiceCatalogItem,
+    mut item: ServiceCatalogItem,
     checked: Option<Vec<Uuid>>,
     error: Option<String>,
 ) -> Result<Response, WebError> {
@@ -285,6 +301,13 @@ async fn render_item(
         .ok_or(ApiError::Internal)?;
     let questions = preview_questions(&definition.graph);
     let details = item.details();
+    let chain: Vec<servcat_model::ApprovalStepSpec> =
+        servcat_db::repositories::approval_chains::service_steps(&state.pool, item.id)
+            .await?
+            .iter()
+            .map(|s| s.spec())
+            .collect();
+    apply_chain_label(&mut item, Some(&chain));
 
     let checklist = checklists::get_for_service(&state.pool, item.id).await?;
     let self_help = match self_help::gating_checklist(&item, checklist.as_ref()) {

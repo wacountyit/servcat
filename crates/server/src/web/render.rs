@@ -60,16 +60,16 @@ impl IntoResponse for WebError {
             return Redirect::to("/login").into_response();
         }
 
-        let status = match &self.0 {
-            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            ApiError::Unauthorized => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden => StatusCode::FORBIDDEN,
-            ApiError::NotFound(_) => StatusCode::NOT_FOUND,
-            ApiError::Conflict(_) => StatusCode::CONFLICT,
-            ApiError::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        let status = self.0.status_code();
+        let message = match &self.0 {
+            ApiError::Routing {
+                message,
+                detail,
+                show_detail: true,
+                ..
+            } => format!("{message} (Reason for administrators: {detail}.)"),
+            other => other.to_string(),
         };
-        let message = self.0.to_string();
         (
             status,
             html(ErrorTemplate {

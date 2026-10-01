@@ -13,7 +13,9 @@
 //! mock standing in for Jira, GLPI, Freshservice and a webhook receiver
 //! that records every payload dispatched to it.
 
+mod approval_chains;
 mod harness;
+mod roles;
 mod seeding;
 mod self_help_gate;
 mod structured_forms;

@@ -24,6 +24,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/catalog/{id}/checklist/progress", post(save_progress))
         .route("/catalog/{id}/checklist/report", get(checklist_report))
+        .route(
+            "/catalog/{id}/approval-steps",
+            get(get_approval_steps).put(put_approval_steps),
+        )
 }
 
 #[derive(Deserialize)]
@@ -39,8 +43,7 @@ async fn list(
 ) -> Result<Json<Vec<ServiceCatalogItem>>, ApiError> {
     // Only admins/agents get to see retired/draft items; everyone else only
     // ever sees what's actually available to request.
-    let include_inactive =
-        query.include_inactive && matches!(auth_user.0.role, Role::Admin | Role::Agent);
+    let include_inactive = query.include_inactive && auth_user.0.is_staff();
     Ok(Json(catalog::list(&state.pool, include_inactive).await?))
 }
 
@@ -211,4 +214,59 @@ async fn checklist_report(
         )
         .await?,
     ))
+}
+
+#[derive(Serialize)]
+struct ApprovalStepsView {
+    /// Compact form: `manager`, `department_head`, `finance`, `security`,
+    /// `data_owner`, `group:<name>`.
+    steps: Vec<String>,
+    label: String,
+}
+
+async fn get_approval_steps(
+    _auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApprovalStepsView>, ApiError> {
+    let steps: Vec<servcat_model::ApprovalStepSpec> =
+        servcat_db::repositories::approval_chains::service_steps(&state.pool, id)
+            .await?
+            .iter()
+            .map(|s| s.spec())
+            .collect();
+    Ok(Json(ApprovalStepsView {
+        label: servcat_model::chain_label(&steps),
+        steps: steps.iter().map(|s| s.to_string()).collect(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct ApprovalStepsBody {
+    steps: Vec<String>,
+}
+
+/// Replaces the service's approval chain. Requests already in progress
+/// keep the chain they started with.
+async fn put_approval_steps(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ApprovalStepsBody>,
+) -> Result<Json<ApprovalStepsView>, ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    let item = catalog::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
+    let specs = body
+        .steps
+        .iter()
+        .map(|s| servcat_model::ApprovalStepSpec::parse(s).map_err(ApiError::BadRequest))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::approval_chain::set_service_steps(&state.pool, Some(&auth_user.0), &item, &specs)
+        .await?;
+    Ok(Json(ApprovalStepsView {
+        label: servcat_model::chain_label(&specs),
+        steps: specs.iter().map(|s| s.to_string()).collect(),
+    }))
 }

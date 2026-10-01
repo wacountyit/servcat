@@ -35,13 +35,8 @@ async fn decide(
             .await?;
 
     let deps = orchestrator::Deps::from_state(&state);
-    let instance = orchestrator::resume_after_approval(
-        &deps,
-        approval.workflow_instance_id,
-        &approval.step_id,
-        req.decision,
-    )
-    .await?;
+    let instance =
+        orchestrator::resume_after_approval(&deps, &approval, Some(&auth_user.0)).await?;
 
     Ok(Json(instance))
 }

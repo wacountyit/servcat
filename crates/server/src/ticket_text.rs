@@ -20,10 +20,14 @@ pub struct TicketText {
     pub structured: JsonValue,
 }
 
+pub const APPROVAL_TRAIL_HEADING: &str = "Approval trail";
+
 pub fn build(
     graph: &WorkflowGraph,
     answers: &Answers,
     self_help: Option<&SelfHelpRecord>,
+    approval_trail: &[String],
+    child_requests: &[String],
     file_url: impl Fn(&FileAnswer) -> Option<String>,
 ) -> TicketText {
     let labelled = labelled_answers(graph, answers);
@@ -60,6 +64,19 @@ pub fn build(
         answer_sections.push(TicketSection {
             heading: "Fulfillment tasks".into(),
             lines: task_lines,
+        });
+    }
+
+    if !child_requests.is_empty() {
+        answer_sections.push(TicketSection {
+            heading: "Linked requests (each goes through its own approvals)".into(),
+            lines: child_requests.to_vec(),
+        });
+    }
+    if !approval_trail.is_empty() {
+        answer_sections.push(TicketSection {
+            heading: APPROVAL_TRAIL_HEADING.into(),
+            lines: approval_trail.to_vec(),
         });
     }
 
@@ -134,6 +151,7 @@ mod tests {
             show_if: None,
             file: None,
             queue: queue.map(str::to_string),
+            child_service: None,
         }
     }
 
@@ -208,7 +226,7 @@ mod tests {
 
     #[test]
     fn answers_and_fulfillment_tasks_are_labelled_lines() {
-        let text = build(&graph(), &answers(), None, |f| {
+        let text = build(&graph(), &answers(), None, &[], &[], |f| {
             Some(format!("https://sc.example/files/{}", f.upload_id))
         });
         assert_eq!(
@@ -229,6 +247,27 @@ mod tests {
     }
 
     #[test]
+    fn approval_trail_and_linked_requests_get_their_own_sections() {
+        let text = build(
+            &graph(),
+            &Answers::new(),
+            None,
+            &["Manager: Approved by Sam on 2026-10-01 09:00 UTC".to_string()],
+            &[
+                "New Computer Request -- Computer, laptop: Pending approval (request x)"
+                    .to_string(),
+            ],
+            |_| None,
+        );
+        assert_eq!(
+            text.body,
+            "Linked requests (each goes through its own approvals)\n\
+             - New Computer Request -- Computer, laptop: Pending approval (request x)\n\n\
+             Approval trail\n- Manager: Approved by Sam on 2026-10-01 09:00 UTC"
+        );
+    }
+
+    #[test]
     fn self_help_section_lists_each_item_or_the_bypass() {
         let record = SelfHelpRecord {
             checklist_version: 3,
@@ -244,7 +283,7 @@ mod tests {
             ],
             bypass: None,
         };
-        let text = build(&graph(), &Answers::new(), Some(&record), |_| None);
+        let text = build(&graph(), &Answers::new(), Some(&record), &[], &[], |_| None);
         assert_eq!(
             text.self_help_text,
             "Self-help steps confirmed by requester (checklist version 3)\n- [x] Restarted\n- [ ] Optional"
@@ -258,7 +297,9 @@ mod tests {
             }),
             ..record
         };
-        let text = build(&graph(), &Answers::new(), Some(&bypassed), |_| None);
+        let text = build(&graph(), &Answers::new(), Some(&bypassed), &[], &[], |_| {
+            None
+        });
         assert!(
             text.self_help_text
                 .contains("- Skipped the checklist: \"I lost my phone\" (lost_device)")

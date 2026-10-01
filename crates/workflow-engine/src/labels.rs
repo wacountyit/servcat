@@ -106,6 +106,7 @@ pub fn question_as_field(
         show_if: None,
         file: None,
         queue: None,
+        child_service: None,
     }
 }
 
@@ -220,6 +221,7 @@ mod tests {
                         fields: vec![
                             FormField {
                                 queue: Some("Telephone & Mobile".into()),
+                                child_service: None,
                                 ..question_as_field(
                                     "desk_phone",
                                     "Needs desk phone",
@@ -230,6 +232,7 @@ mod tests {
                             },
                             FormField {
                                 queue: Some("Workstations & Devices".into()),
+                                child_service: None,
                                 ..question_as_field(
                                     "laptop",
                                     "Computer, laptop",

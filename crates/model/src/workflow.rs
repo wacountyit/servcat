@@ -213,6 +213,12 @@ pub struct FormField {
     /// work it needs from different teams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<String>,
+    /// Slug of another catalog item to open a linked child request for
+    /// when this answer is affirmative (e.g. a laptop checkbox on a new-hire
+    /// form opens a "New Computer Request"). The child runs that service's
+    /// own approval chain rather than riding on the parent's approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_service: Option<String>,
 }
 
 fn default_required() -> bool {

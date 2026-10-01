@@ -36,6 +36,22 @@ pub enum ApiError {
         field_errors: Vec<servcat_workflow_engine::FieldError>,
     },
 
+    /// 403 with a specific explanation (e.g. approving your own request).
+    #[error("{0}")]
+    ForbiddenReason(String),
+
+    /// 409: the request can't be routed for approval. The requester sees
+    /// `message` (friendly, with who to contact); `detail` (the specific
+    /// setup problem) is only included in the response for staff -- see
+    /// `ApiError::for_viewer` -- and is always logged.
+    #[error("{message}")]
+    Routing {
+        message: String,
+        code: &'static str,
+        detail: String,
+        show_detail: bool,
+    },
+
     #[error("internal error")]
     Internal,
 }
@@ -49,7 +65,51 @@ impl ApiError {
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::ForbiddenReason(_) => StatusCode::FORBIDDEN,
+            ApiError::Routing { .. } => StatusCode::CONFLICT,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    pub fn status_code(&self) -> StatusCode {
+        self.status()
+    }
+
+    /// Builds the routing error for `problem`, naming `contact` as who the
+    /// requester should get in touch with.
+    pub fn routing(problem: &servcat_approvals::RoutingProblem, contact: Option<&str>) -> Self {
+        let contact = contact
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .unwrap_or("an administrator");
+        ApiError::Routing {
+            message: format!(
+                "This request can't be sent for approval yet because your approval routing \
+                 (manager, department, or department head) isn't fully set up. Please contact \
+                 {contact}."
+            ),
+            code: problem.code(),
+            detail: problem.to_string(),
+            show_detail: false,
+        }
+    }
+
+    /// Reveals a routing error's specific reason when the person seeing it
+    /// is staff (admin/agent), who can actually fix it.
+    pub fn for_viewer(self, viewer: &servcat_model::User) -> Self {
+        match self {
+            ApiError::Routing {
+                message,
+                code,
+                detail,
+                ..
+            } => ApiError::Routing {
+                message,
+                code,
+                detail,
+                show_detail: viewer.is_staff(),
+            },
+            other => other,
         }
     }
 }
@@ -59,6 +119,19 @@ impl IntoResponse for ApiError {
         let status = self.status();
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %self, "internal error");
+        }
+        if let ApiError::Routing {
+            message,
+            code,
+            detail,
+            show_detail,
+        } = &self
+        {
+            let mut body = json!({ "error": message, "reason": code });
+            if *show_detail {
+                body["detail"] = json!(detail);
+            }
+            return (status, Json(body)).into_response();
         }
         if let ApiError::Unprocessable { field_errors, .. } = &self
             && !field_errors.is_empty()
@@ -99,15 +172,21 @@ impl From<servcat_approvals::ApprovalsError> for ApiError {
                 ApiError::Conflict("this approval was already decided or has expired".into())
             }
             E::NotTheApprover { .. } => ApiError::Forbidden,
-            E::RequesterHasNoManager
-            | E::RequesterHasNoDepartment
-            | E::NoUserWithRoleInDepartment { .. } => {
-                tracing::error!(error = %err, "approval routing misconfigured");
-                ApiError::Conflict(
-                    "this request can't be routed for approval -- the requester's manager/department/role \
-                     setup is incomplete; contact an administrator"
-                        .into(),
-                )
+            E::SelfApproval => {
+                ApiError::ForbiddenReason("nobody can approve their own request".into())
+            }
+            E::RejectionNeedsReason => ApiError::Unprocessable {
+                message: "please give a reason for rejecting this request".into(),
+                field_errors: vec![servcat_workflow_engine::FieldError {
+                    field_key: "comment".into(),
+                    message: "A reason is required when rejecting.".into(),
+                }],
+            },
+            // The orchestrator normally converts these itself (it knows
+            // the org's support contact); this is the plain fallback.
+            E::Routing(problem) => {
+                tracing::error!(reason = problem.code(), detail = %problem, "approval routing misconfigured");
+                ApiError::routing(&problem, None)
             }
         }
     }

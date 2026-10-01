@@ -11,7 +11,7 @@ use axum::{
 use serde_json::{Map, Value as JsonValue};
 use servcat_db::repositories::{catalog, tickets as tickets_repo, workflow_definitions};
 use servcat_model::{
-    FormField, InputType, InstanceStatus, MAX_INTAKE_UPLOAD_BYTES, Role, StepKind, Ticket,
+    FormField, InputType, InstanceStatus, MAX_INTAKE_UPLOAD_BYTES, StepKind, Ticket,
     WorkflowDefinition, WorkflowInstance,
 };
 use servcat_workflow_engine::{
@@ -286,6 +286,11 @@ struct RequestDetailTemplate {
     step: Option<CurrentStep>,
     answers: Vec<AnswerRow>,
     self_help_note: Option<String>,
+    /// "Department head (Pat Head)" while the request waits on a chain step.
+    pending_approval: Option<String>,
+    approval_trail: Vec<String>,
+    child_requests: Vec<(Uuid, String)>,
+    parent_request: Option<Uuid>,
     ticket: Option<Ticket>,
     /// Only populated for staff (admin/agent) -- a requester sees that
     /// dispatch failed but not the raw connector error, which can contain
@@ -314,8 +319,16 @@ async fn render_request(
         .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
 
     let is_owner = instance.requester_user_id == user.id;
-    let is_staff = matches!(user.role, Role::Admin | Role::Agent);
-    if !is_owner && !is_staff {
+    let is_staff = user.is_staff();
+    if !is_owner
+        && !is_staff
+        && !servcat_db::repositories::approvals::is_involved_approver(
+            &state.pool,
+            instance.id,
+            user.id,
+        )
+        .await?
+    {
         return Err(WebError(ApiError::Forbidden));
     }
 
@@ -360,6 +373,40 @@ async fn render_request(
             ),
         });
 
+    let parent_request = instance.parent_instance_id;
+    let trail = crate::approval_chain::trail(&state.pool, instance.id).await?;
+    let pending_approval = (instance.status == InstanceStatus::AwaitingApproval)
+        .then(|| {
+            trail
+                .iter()
+                .find(|e| e.status == "Waiting on")
+                .map(|e| match &e.who {
+                    Some(who) => format!("{} ({who})", e.label),
+                    None => e.label.clone(),
+                })
+        })
+        .flatten();
+    let approval_trail = trail.iter().map(|e| e.line(&layout.timezone)).collect();
+    let mut child_requests = Vec::new();
+    for child in
+        servcat_db::repositories::instances::list_children(&state.pool, instance.id).await?
+    {
+        let name = catalog::get_by_id(&state.pool, child.catalog_item_id)
+            .await?
+            .map(|i| i.name)
+            .unwrap_or_default();
+        let what = child
+            .answers_json
+            .get("Item")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string();
+        child_requests.push((
+            child.id,
+            format!("{name} -- {what}: {}", child.status.label()),
+        ));
+    }
+
     let ticket = tickets_repo::get_by_instance_id(&state.pool, instance.id).await?;
     let ticket_error = if is_staff {
         ticket.as_ref().and_then(|t| t.last_error.clone())
@@ -381,6 +428,10 @@ async fn render_request(
             step,
             answers,
             self_help_note,
+            pending_approval,
+            approval_trail,
+            child_requests,
+            parent_request,
             ticket,
             ticket_error,
         }),

@@ -1,28 +1,64 @@
 {% extends "base.html" %}
 {% block title %}Approvals - {{ layout.app_name }}{% endblock %}
 {% block content %}
-<h1>Approvals awaiting your decision</h1>
+<h1>My approvals</h1>
 
-{% if approvals.is_empty() %}
+{% if total == 0 %}
 <div class="empty-state">
   <p>Nothing is waiting on you right now.</p>
 </div>
 {% else %}
+<form method="get" action="/approvals" class="row-form approvals-filters" aria-label="Filter approvals">
+  <label>Service
+    <select name="service">
+      <option value="">All services</option>
+      {% for s in services %}<option value="{{ s.value }}" {% if s.selected %}selected{% endif %}>{{ s.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Reached me
+    <select name="context">
+      <option value="">Any way</option>
+      {% for c in contexts %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="secondary">Filter</button>
+  {% if filtered %}<a href="/approvals">Clear</a>{% endif %}
+</form>
+<p class="hint">{{ approvals.len() }} of {{ total }} waiting on you.</p>
+
 {% for a in approvals %}
-<div class="card">
-  <p><strong>{{ a.catalog_item_name }}</strong> requested by {{ a.requester_display_name }}</p>
-  <p class="hint">Submitted {{ layout.format_local(a.created_at) }}</p>
+<section class="card approval-card" aria-labelledby="approval-{{ a.id }}">
+  <h2 id="approval-{{ a.id }}" style="margin-top:0">{{ a.catalog_item_name }}</h2>
+  <p style="margin:0"><strong>{{ a.requester_display_name }}</strong>{% if !a.requester_department.is_empty() %} &middot; {{ a.requester_department }}{% endif %}</p>
+  <p class="hint" style="margin:2px 0 10px">{{ a.step_label }} &middot; {{ a.context_label }} &middot; submitted {{ layout.format_local(a.created_at) }}</p>
+  {% if let Some(cost) = a.cost_estimate %}<p><span class="badge">Cost estimate: {{ cost }}</span></p>{% endif %}
+  {% if !a.summary.is_empty() %}
+  <details>
+    <summary>What's being requested</summary>
+    <table>
+      <tbody>
+        {% for (label, value) in a.summary %}<tr><th scope="row">{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+  {% if !a.prior.is_empty() %}
+  <p class="field-label" style="margin:10px 0 2px">Earlier approvals</p>
+  <ul style="margin-top:0">{% for line in a.prior %}<li>{{ line }}</li>{% endfor %}</ul>
+  {% endif %}
   <form method="post" action="/approvals/{{ a.id }}/decide" class="stacked-form">
+    {% if let Some(err) = a.error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
     <label>
-      Comment (optional)
-      <textarea name="comment" rows="2"></textarea>
+      Comment (required if you reject)
+      <textarea name="comment" rows="2" {% if a.error.is_some() %}aria-invalid="true"{% endif %}></textarea>
     </label>
     <div style="display:flex; gap:10px;">
       <button type="submit" name="decision" value="approve" class="primary">Approve</button>
       <button type="submit" name="decision" value="reject" class="danger">Reject</button>
     </div>
   </form>
-</div>
+  <p class="hint"><a href="/requests/{{ a.instance_id }}">Open the full request</a></p>
+</section>
 {% endfor %}
 {% endif %}
 {% endblock %}

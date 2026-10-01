@@ -4,52 +4,68 @@
 <h1>Users</h1>
 {% include "admin/_subnav.html" %}
 
-<table>
-  <thead>
-    <tr><th>Name</th><th>Email</th><th>Role</th><th>Department</th><th>Status</th><th></th></tr>
-  </thead>
-  <tbody>
-    {% for u in users %}
-    <tr>
-      <td>{{ u.display_name }}</td>
-      <td>{{ u.email }}</td>
-      <td colspan="2">
-        <form method="post" action="/admin/users/{{ u.id }}/update" class="row-form">
-          <select name="role">
-            <option value="requester" {% if u.role == Role::Requester %}selected{% endif %}>requester</option>
-            <option value="approver" {% if u.role == Role::Approver %}selected{% endif %}>approver</option>
-            <option value="agent" {% if u.role == Role::Agent %}selected{% endif %}>agent</option>
-            <option value="admin" {% if u.role == Role::Admin %}selected{% endif %}>admin</option>
-          </select>
-          <select name="department_id">
-            <option value="">(none)</option>
-            {% for d in departments %}
-            <option value="{{ d.id }}" {% if u.department_id.is_some() && u.department_id.unwrap() == d.id %}selected{% endif %}>{{ d.name }}</option>
-            {% endfor %}
-          </select>
-          <input type="hidden" name="is_active" value="{{ u.is_active }}">
-          <button type="submit" class="secondary">Save</button>
-        </form>
-      </td>
-      <td>{% if u.is_active %}Active{% else %}Deactivated{% endif %}</td>
-      <td>
-        {% if u.is_active && u.id != current_user_id %}
-        <form method="post" action="/admin/users/{{ u.id }}/deactivate" class="inline-form">
-          <button type="submit" class="danger">Deactivate</button>
-        </form>
-        {% else if !u.is_active %}
-        <form method="post" action="/admin/users/{{ u.id }}/update" class="inline-form">
-          <input type="hidden" name="role" value="{{ u.role.as_str() }}">
-          {% if let Some(dept_id) = u.department_id %}<input type="hidden" name="department_id" value="{{ dept_id }}">{% endif %}
-          <input type="hidden" name="is_active" value="true">
-          <button type="submit" class="secondary">Reactivate</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{% if let Some(err) = error %}
+<p class="alert alert-error" role="alert">{{ err }}</p>
+{% endif %}
+<p class="hint">Everyone can request services; check any additional roles. A user's permissions are the combination of all their roles. See <a href="/admin/routing">Approval routing</a> for users whose manager, department, or department head is missing.</p>
+
+{% for u in users %}
+<div class="card user-row{% if !u.is_active %} user-inactive{% endif %}">
+  <div class="user-row-header">
+    <div>
+      <strong>{{ u.display_name }}</strong> <span class="hint">{{ u.email }}</span>
+      <div class="hint">{{ u.role_labels }}{% if !u.is_active %} &middot; Deactivated{% endif %}</div>
+    </div>
+    {% if u.is_active && u.id != current_user_id %}
+    <form method="post" action="/admin/users/{{ u.id }}/deactivate" class="inline-form">
+      <button type="submit" class="danger">Deactivate</button>
+    </form>
+    {% endif %}
+  </div>
+  <form method="post" action="/admin/users/{{ u.id }}/update" class="stacked-form">
+    {% if u.is_active %}
+    <input type="hidden" name="roles_submitted" value="1">
+    <fieldset class="role-checkboxes">
+      <legend class="field-label">Roles for {{ u.display_name }}</legend>
+      <label class="choice"><input type="checkbox" checked disabled> Requester (everyone)</label>
+      {% for r in u.roles %}
+      <label class="choice"><input type="checkbox" name="role" value="{{ r.value }}" {% if r.checked %}checked{% endif %}> {{ r.label }}</label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
+    <div class="row-form">
+      <label>Department
+        <select name="department_id">
+          <option value="">(none)</option>
+          {% for d in departments %}
+          <option value="{{ d.id }}" {% if d.id == u.department_id %}selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Manager
+        <select name="manager_user_id">
+          <option value="">(none)</option>
+          {% for m in managers %}
+          {% if m.id != u.id.to_string() %}
+          <option value="{{ m.id }}" {% if m.id == u.manager_user_id %}selected{% endif %}>{{ m.name }}</option>
+          {% endif %}
+          {% endfor %}
+        </select>
+      </label>
+      <input type="hidden" name="is_active" value="{% if u.is_active %}true{% else %}false{% endif %}">
+      <button type="submit" class="secondary">Save</button>
+    </div>
+  </form>
+  {% if !u.is_active %}
+  <form method="post" action="/admin/users/{{ u.id }}/update" class="inline-form">
+    <input type="hidden" name="department_id" value="{{ u.department_id }}">
+    <input type="hidden" name="manager_user_id" value="{{ u.manager_user_id }}">
+    <input type="hidden" name="is_active" value="true">
+    <button type="submit" class="secondary">Reactivate</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
 
 <h2>Add a user</h2>
 <div class="card">
@@ -57,15 +73,27 @@
     <label>Email <input type="email" name="email" required></label>
     <label>Display name <input type="text" name="display_name" required></label>
     <label>Temporary password <input type="password" name="password" required minlength="12"></label>
-    <label>
-      Role
-      <select name="role">
-        <option value="requester">requester</option>
-        <option value="approver">approver</option>
-        <option value="agent">agent</option>
-        <option value="admin">admin</option>
-      </select>
-    </label>
+    <fieldset class="role-checkboxes">
+      <legend class="field-label">Roles</legend>
+      <label class="choice"><input type="checkbox" checked disabled> Requester (everyone)</label>
+      {% for r in new_user_roles %}
+      <label class="choice"><input type="checkbox" name="role" value="{{ r.value }}"> {{ r.label }}</label>
+      {% endfor %}
+    </fieldset>
+    <div class="row-form">
+      <label>Department
+        <select name="department_id">
+          <option value="">(none)</option>
+          {% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Manager
+        <select name="manager_user_id">
+          <option value="">(none)</option>
+          {% for m in managers %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
     <button type="submit" class="primary">Create user</button>
   </form>
 </div>

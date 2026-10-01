@@ -227,8 +227,17 @@ async fn reseeding_upgrades_untouched_items_once_and_leaves_customizations_alone
         details
             .included
             .iter()
-            .any(|l| l.contains("each listed in the ticket"))
+            .any(|l| l.contains("opened as its own linked request"))
     );
+    // The old graph's manager approval now lives in the item's chain.
+    let chain: Vec<String> =
+        servcat_db::repositories::approval_chains::service_steps(app.pool(), upgraded.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|s| s.spec().to_string())
+            .collect();
+    assert_eq!(chain, ["manager"]);
     assert_eq!(details.keywords, strings(&["admin keyword"]));
     let definition = workflow_definitions::get_by_id(app.pool(), upgraded.workflow_definition_id)
         .await
@@ -236,6 +245,13 @@ async fn reseeding_upgrades_untouched_items_once_and_leaves_customizations_alone
         .unwrap();
     assert_eq!(definition.version, 2);
     assert!(definition.is_published);
+    assert!(
+        !definition
+            .graph
+            .steps
+            .iter()
+            .any(|s| matches!(s.kind, servcat_model::StepKind::WaitForApproval { .. }))
+    );
     assert_eq!(definition.target_system, Some(TargetSystem::Webhook));
     assert!(definition.field_mapping.is_some());
 
@@ -327,6 +343,41 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
     .await;
     catalog_seed::run(app.pool(), admin.id).await.unwrap();
 
+    // The equipment children run their own chains (manager, then the
+    // department head), so the requester needs a department with a head.
+    let (head, _) = app
+        .user_with(&[Role::DepartmentHead], None, None, "Clerk Head")
+        .await;
+    let clerk = servcat_db::repositories::departments::create(
+        app.pool(),
+        &servcat_model::NewDepartment {
+            name: "County Clerk".into(),
+            parent_department_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    servcat_db::repositories::departments::set_head(
+        app.pool(),
+        clerk.id,
+        Some(head.id),
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    let (finance, _) = app
+        .user_with(&[Role::Approver], None, None, "Fin Ance")
+        .await;
+    let finance_group =
+        servcat_db::repositories::approver_groups::get_by_name(app.pool(), "finance")
+            .await
+            .unwrap()
+            .unwrap();
+    servcat_db::repositories::approver_groups::add_member(app.pool(), finance_group.id, finance.id)
+        .await
+        .unwrap();
+
     let manager = users::create(
         app.pool(),
         &NewUser {
@@ -336,7 +387,8 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
             external_idp_subject: None,
             department_id: None,
             manager_user_id: None,
-            role: Role::Approver,
+            roles: vec![Role::Approver],
+            role: None,
         },
         None,
     )
@@ -349,9 +401,10 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
             display_name: "HR".into(),
             password: None,
             external_idp_subject: None,
-            department_id: None,
+            department_id: Some(clerk.id),
             manager_user_id: Some(manager.id),
-            role: Role::Requester,
+            roles: vec![],
+            role: None,
         },
         None,
     )
@@ -466,12 +519,39 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
         "- Computer, laptop: Yes",
         "- Door and/or camera access: No",
         "- Photo of the employee for their ID badge: new-hire.png (image/png, 1 KB)",
-        "- Telephone & Mobile: Desk phone",
-        "- Workstations & Devices: Computer, laptop",
+        "Linked requests (each goes through its own approvals)",
+        "- New Telephone Request -- Desk phone: Pending approval",
+        "- New Computer Request -- Computer, laptop: Pending approval",
+        "Approval trail",
+        "- Manager: Approved by Manager on ",
     ] {
         assert!(body.contains(line), "missing {line:?} in:\n{body}");
     }
     assert!(!body.contains("Employee's mobile phone number"), "{body}");
+    assert!(
+        !body.contains("Telephone & Mobile:"),
+        "equipment isn't a bare task any more: {body}"
+    );
+
+    // Each piece of equipment is its own request through the department
+    // head gate: the manager already approved the parent, so that step is
+    // skipped, and the head is now asked.
+    let children = instances::list_children(app.pool(), id).await.unwrap();
+    assert_eq!(children.len(), 2);
+    for child in &children {
+        assert_eq!(child.status.as_str(), "awaiting_approval");
+        let steps = servcat_db::repositories::approval_chains::instance_steps(app.pool(), child.id)
+            .await
+            .unwrap();
+        assert_eq!(steps[0].status.as_str(), "skipped");
+        assert_eq!(steps[0].routed_via.as_deref(), Some("parent_request"));
+        assert_eq!(steps[1].label, "Department head");
+        assert_eq!(steps[1].status.as_str(), "pending");
+    }
+    let head_queue = approvals::list_pending_for_approver(app.pool(), head.id)
+        .await
+        .unwrap();
+    assert_eq!(head_queue.len(), 2);
 
     app.teardown().await;
 }

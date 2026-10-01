@@ -5,6 +5,7 @@ mod catalog;
 mod departments;
 mod health;
 mod instances;
+mod routing;
 mod settings;
 mod sso;
 mod uploads;
@@ -34,6 +35,7 @@ fn api_router() -> Router<AppState> {
         .merge(instances::routes())
         .merge(approvals::routes())
         .merge(audit_log::routes())
+        .merge(routing::routes())
 }
 
 pub fn build_router(state: AppState) -> Router {

@@ -29,6 +29,9 @@ pub struct AppConfig {
     /// to build a link straight to `/approvals` in approval notification
     /// emails. Notifications still work without it, just without a link.
     pub app_base_url: Option<String>,
+    /// `DEMO_USER_PASSWORD`, when `SEED_DEMO_DATA=true`: creates demo users
+    /// with a working approval chain (see `demo_seed`). Dev/test only.
+    pub demo_user_password: Option<String>,
 }
 
 /// SMTP relay used to email approvers when an approval is created for them
@@ -205,6 +208,9 @@ impl AppConfig {
             sso,
             smtp,
             app_base_url: env_var("APP_BASE_URL"),
+            demo_user_password: env_var("SEED_DEMO_DATA")
+                .filter(|v| v.eq_ignore_ascii_case("true"))
+                .and(env_var("DEMO_USER_PASSWORD")),
             connectors: ConnectorsConfig {
                 webhook_url: env_var("WEBHOOK_URL"),
                 webhook_bearer_token: env_var("WEBHOOK_BEARER_TOKEN"),

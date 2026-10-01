@@ -3,8 +3,8 @@ use uuid::Uuid;
 
 use crate::{DbError, Pool};
 
-const SELECT: &str =
-    "SELECT id, name, logo_url, parent_department_id, created_at, updated_at FROM departments";
+const SELECT: &str = "SELECT id, name, logo_url, parent_department_id, head_user_id, \
+     delegate_user_id, delegation_active, created_at, updated_at FROM departments";
 
 pub async fn create(pool: &Pool, new: &NewDepartment) -> Result<Department, DbError> {
     let id = Uuid::new_v4();
@@ -79,4 +79,44 @@ pub async fn delete(pool: &Pool, id: Uuid) -> Result<(), DbError> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Sets the department's head and delegate (`None` clears either). The
+/// caller validates that the head holds `Role::DepartmentHead`.
+pub async fn set_head(
+    pool: &Pool,
+    id: Uuid,
+    head_user_id: Option<Uuid>,
+    delegate_user_id: Option<Uuid>,
+    delegation_active: bool,
+) -> Result<Option<Department>, DbError> {
+    sqlx::query(
+        "UPDATE departments SET head_user_id = ?, delegate_user_id = ?, delegation_active = ? \
+         WHERE id = ?",
+    )
+    .bind(head_user_id)
+    .bind(delegate_user_id)
+    .bind(delegation_active)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    get_by_id(pool, id).await
+}
+
+/// Departments `user_id` currently heads.
+pub async fn list_headed_by(pool: &Pool, user_id: Uuid) -> Result<Vec<Department>, DbError> {
+    let depts =
+        sqlx::query_as::<_, Department>(&format!("{SELECT} WHERE head_user_id = ? ORDER BY name"))
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+    Ok(depts)
+}
+
+pub async fn get_by_name(pool: &Pool, name: &str) -> Result<Option<Department>, DbError> {
+    let dept = sqlx::query_as::<_, Department>(&format!("{SELECT} WHERE name = ?"))
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
+    Ok(dept)
 }

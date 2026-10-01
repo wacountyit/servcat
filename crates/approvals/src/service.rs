@@ -11,15 +11,18 @@ use servcat_model::{ApprovalDecision, ApprovalStatus, ApproverResolution, Pendin
 use uuid::Uuid;
 
 use crate::{
-    ApprovalNotifier, ApprovalsError, notifier::NewApprovalNotification,
-    resolution::resolve_approver_user_id,
+    ApprovalNotifier, ApprovalsError,
+    notifier::NewApprovalNotification,
+    resolution::{ApproverTarget, ResolvedApprovers, resolve},
 };
 
-/// Resolves `resolution` against `requester`, creates the `PendingApproval`
-/// row, and fires a (best-effort) notification. Does not touch the owning
-/// `WorkflowInstance` row -- the caller (the server's workflow orchestrator)
-/// is responsible for setting its status to `awaiting_approval` in the same
-/// unit of work that got it here, since it also owns `current_step_id`.
+/// Resolves a legacy `WaitForApproval` step's `resolution` against
+/// `requester` (falling back to the fallback approver group if needed),
+/// creates one `PendingApproval` row per eligible approver, and fires a
+/// (best-effort) notification to each. Does not touch the owning
+/// `WorkflowInstance` row -- the caller (the server's workflow
+/// orchestrator) is responsible for setting its status to
+/// `awaiting_approval`, since it also owns `current_step_id`.
 pub async fn create_for_instance(
     pool: &Pool,
     notifier: &dyn ApprovalNotifier,
@@ -28,47 +31,129 @@ pub async fn create_for_instance(
     requester: &User,
     resolution: &ApproverResolution,
     timeout_seconds: Option<i64>,
-) -> Result<PendingApproval, ApprovalsError> {
-    let approver_user_id = resolve_approver_user_id(pool, requester, resolution).await?;
-    let expires_at = timeout_seconds.map(|secs| Utc::now() + ChronoDuration::seconds(secs));
-
-    let approval = approvals_repo::create(
+) -> Result<Vec<PendingApproval>, ApprovalsError> {
+    let settings = org_settings::get(pool).await?;
+    let resolved = resolve(
         pool,
-        workflow_instance_id,
-        step_id,
-        approver_user_id,
-        expires_at,
+        &settings,
+        requester,
+        &ApproverTarget::from(resolution),
     )
     .await?;
+    let expires_at = timeout_seconds.map(|secs| Utc::now() + ChronoDuration::seconds(secs));
+    create_approvals(
+        pool,
+        notifier,
+        workflow_instance_id,
+        step_id,
+        None,
+        requester,
+        &resolved,
+        expires_at,
+    )
+    .await
+}
 
-    if let Some(approver) = users::get_by_id(pool, approver_user_id).await? {
-        let catalog_item_name = match instances_repo::get_by_id(pool, workflow_instance_id).await? {
+/// One pending approval per resolved approver, each notified.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_approvals(
+    pool: &Pool,
+    notifier: &dyn ApprovalNotifier,
+    workflow_instance_id: Uuid,
+    step_id: &str,
+    chain_step_id: Option<Uuid>,
+    requester: &User,
+    resolved: &ResolvedApprovers,
+    expires_at: Option<chrono::DateTime<Utc>>,
+) -> Result<Vec<PendingApproval>, ApprovalsError> {
+    let mut created = Vec::new();
+    for approver_id in &resolved.approver_ids {
+        if *approver_id == requester.id {
+            continue;
+        }
+        let approval = approvals_repo::create(
+            pool,
+            workflow_instance_id,
+            step_id,
+            chain_step_id,
+            *approver_id,
+            expires_at,
+        )
+        .await?;
+        notify(pool, notifier, &approval, requester, false).await?;
+        created.push(approval);
+    }
+    Ok(created)
+}
+
+/// Sends the "approval needed" email for `approval` (or, with `reminder`,
+/// the "still waiting" one) to its approver.
+pub async fn notify(
+    pool: &Pool,
+    notifier: &dyn ApprovalNotifier,
+    approval: &PendingApproval,
+    requester: &User,
+    reminder: bool,
+) -> Result<(), ApprovalsError> {
+    notify_user(
+        pool,
+        notifier,
+        approval,
+        approval.approver_user_id,
+        requester,
+        reminder,
+    )
+    .await
+}
+
+/// Like `notify`, to someone other than the approval's own approver (a
+/// delegate the step was escalated to).
+pub async fn notify_user(
+    pool: &Pool,
+    notifier: &dyn ApprovalNotifier,
+    approval: &PendingApproval,
+    recipient_id: Uuid,
+    requester: &User,
+    reminder: bool,
+) -> Result<(), ApprovalsError> {
+    let Some(approver) = users::get_by_id(pool, recipient_id).await? else {
+        return Ok(());
+    };
+    let catalog_item_name = item_name(pool, approval.workflow_instance_id).await?;
+    let org_timezone = org_settings::get(pool).await?.timezone;
+    notifier
+        .notify_new_approval(&NewApprovalNotification {
+            approval,
+            approver: &approver,
+            requester,
+            catalog_item_name: &catalog_item_name,
+            org_timezone: &org_timezone,
+            reminder,
+        })
+        .await;
+    Ok(())
+}
+
+pub async fn item_name(pool: &Pool, workflow_instance_id: Uuid) -> Result<String, ApprovalsError> {
+    Ok(
+        match instances_repo::get_by_id(pool, workflow_instance_id).await? {
             Some(instance) => catalog::get_by_id(pool, instance.catalog_item_id)
                 .await?
                 .map(|item| item.name)
                 .unwrap_or_else(|| "(deleted service)".to_string()),
             None => "(unknown request)".to_string(),
-        };
-        let org_timezone = org_settings::get(pool).await?.timezone;
-
-        notifier
-            .notify_new_approval(&NewApprovalNotification {
-                approval: &approval,
-                approver: &approver,
-                requester,
-                catalog_item_name: &catalog_item_name,
-                org_timezone: &org_timezone,
-            })
-            .await;
-    }
-
-    Ok(approval)
+        },
+    )
 }
 
-/// Records an approver's decision. Returns the decided `PendingApproval`;
-/// the caller still owns resuming the workflow instance from `on_approve`/
-/// `on_reject` (via `workflow-engine::resume_after_approval`) since that may
-/// itself require the workflow graph and a connector dispatch.
+/// Records a decision. `deciding_user_id` must be allowed to decide it --
+/// its approver, or a department head's delegate (see
+/// `approvals_repo::can_decide`) -- and is never the requester, whatever
+/// role they hold. A rejection needs a reason. The step's other pending
+/// approvals (other group members) are closed as superseded. Returns the
+/// decided `PendingApproval`; the caller still owns resuming the workflow
+/// instance, since that may itself require the workflow graph and a
+/// connector dispatch.
 pub async fn decide(
     pool: &Pool,
     approval_id: Uuid,
@@ -79,15 +164,27 @@ pub async fn decide(
     let approval = approvals_repo::get_by_id(pool, approval_id)
         .await?
         .ok_or(ApprovalsError::NotFound(approval_id))?;
-
-    if approval.approver_user_id != deciding_user_id {
+    if approval.status != ApprovalStatus::Pending {
+        return Err(ApprovalsError::AlreadyDecided(approval_id));
+    }
+    let instance = instances_repo::get_by_id(pool, approval.workflow_instance_id)
+        .await?
+        .ok_or(ApprovalsError::NotFound(approval_id))?;
+    if instance.requester_user_id == deciding_user_id {
+        return Err(ApprovalsError::SelfApproval);
+    }
+    if !approvals_repo::can_decide(pool, approval_id, deciding_user_id).await? {
         return Err(ApprovalsError::NotTheApprover {
             approval_id,
             user_id: deciding_user_id,
         });
     }
-    if approval.status != ApprovalStatus::Pending {
-        return Err(ApprovalsError::AlreadyDecided(approval_id));
+
+    let comment = comment
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+    if decision == ApprovalDecision::Reject && comment.is_none() {
+        return Err(ApprovalsError::RejectionNeedsReason);
     }
 
     let status = match decision {
@@ -95,11 +192,26 @@ pub async fn decide(
         ApprovalDecision::Reject => ApprovalStatus::Rejected,
     };
 
-    let flipped = approvals_repo::decide(pool, approval_id, status, comment.as_deref()).await?;
+    let flipped = approvals_repo::decide(
+        pool,
+        approval_id,
+        status,
+        comment.as_deref(),
+        Some(deciding_user_id),
+    )
+    .await?;
     if !flipped {
-        // Lost a race against the expiry poller or a duplicate request.
+        // Lost a race against the expiry poller, another group member, or a
+        // duplicate request.
         return Err(ApprovalsError::AlreadyDecided(approval_id));
     }
+    approvals_repo::supersede_siblings(
+        pool,
+        approval.workflow_instance_id,
+        &approval.step_id,
+        approval_id,
+    )
+    .await?;
 
     approvals_repo::get_by_id(pool, approval_id)
         .await?

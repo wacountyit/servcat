@@ -3,6 +3,7 @@
 //! the on-disk (JSON/SQL) shape and the in-memory shape never drift apart.
 
 mod approval;
+mod approval_chain;
 mod audit;
 mod catalog;
 mod checklist;
@@ -16,6 +17,7 @@ mod user;
 mod workflow;
 
 pub use approval::*;
+pub use approval_chain::*;
 pub use audit::*;
 pub use catalog::*;
 pub use checklist::*;

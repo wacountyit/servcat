@@ -6,13 +6,16 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::departments;
-use servcat_model::{Department, NewDepartment, UpdateDepartment};
+use servcat_db::repositories::{departments, users};
+use servcat_model::{
+    Department, DepartmentHeadAssignment, NewDepartment, Role, UpdateDepartment, User,
+};
 use uuid::Uuid;
 
 use crate::{
     error::ApiError,
     state::AppState,
+    user_admin,
     web::{
         layout::Layout,
         render::{WebError, html},
@@ -26,6 +29,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/departments", get(list).post(create))
         .route("/admin/departments/{id}/update", post(update))
+        .route("/admin/departments/{id}/head", post(assign_head))
         .route("/admin/departments/{id}/delete", post(delete))
 }
 
@@ -43,23 +47,87 @@ mod filters {
     }
 }
 
+struct Person {
+    id: Uuid,
+    name: String,
+}
+
+struct DepartmentRow {
+    department: Department,
+    head_name: Option<String>,
+    members: Vec<String>,
+}
+
 #[derive(Template)]
 #[template(path = "admin/departments.html")]
 struct DepartmentsTemplate {
     layout: Layout,
     admin_section: &'static str,
     departments: Vec<Department>,
+    rows: Vec<DepartmentRow>,
+    /// Active users holding the Department head role.
+    head_candidates: Vec<Person>,
+    active_users: Vec<Person>,
+    error: Option<String>,
 }
 
 async fn list(State(state): State<AppState>, WebUser(user): WebUser) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let layout = Layout::load(&state, &user, "admin").await?;
+    render(&state, &user, None).await
+}
+
+async fn render(
+    state: &AppState,
+    user: &User,
+    error: Option<String>,
+) -> Result<Response, WebError> {
+    let layout = Layout::load(state, user, "admin").await?;
     let all_departments = departments::list(&state.pool).await?;
-    Ok(html(DepartmentsTemplate {
-        layout,
-        admin_section: "departments",
-        departments: all_departments,
-    }))
+    let all_users = users::list(&state.pool, false).await?;
+    let name_of = |id: Uuid| {
+        all_users
+            .iter()
+            .find(|u| u.id == id)
+            .map(|u| u.display_name.clone())
+    };
+    let rows = all_departments
+        .iter()
+        .map(|d| DepartmentRow {
+            department: d.clone(),
+            head_name: d.head_user_id.and_then(name_of),
+            members: all_users
+                .iter()
+                .filter(|u| u.department_id == Some(d.id))
+                .map(|u| u.display_name.clone())
+                .collect(),
+        })
+        .collect();
+    let person = |u: &User| Person {
+        id: u.id,
+        name: u.display_name.clone(),
+    };
+    let status = if error.is_some() {
+        axum::http::StatusCode::BAD_REQUEST
+    } else {
+        axum::http::StatusCode::OK
+    };
+    Ok((
+        status,
+        html(DepartmentsTemplate {
+            layout,
+            admin_section: "departments",
+            departments: all_departments,
+            rows,
+            head_candidates: all_users
+                .iter()
+                .filter(|u| u.has_role(Role::DepartmentHead))
+                .map(person)
+                .collect(),
+            active_users: all_users.iter().map(person).collect(),
+            error,
+        }),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -106,6 +174,14 @@ async fn update(
         .parent_department_id
         .filter(|s| !s.is_empty())
         .and_then(|s| Uuid::parse_str(&s).ok());
+    if parent_department_id == Some(id) {
+        return render(
+            &state,
+            &user,
+            Some("A department can't be its own parent.".into()),
+        )
+        .await;
+    }
     departments::update(
         &state.pool,
         id,
@@ -117,6 +193,33 @@ async fn update(
     .await?
     .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
     Ok(Redirect::to("/admin/departments").into_response())
+}
+
+#[derive(Deserialize)]
+struct HeadForm {
+    head_user_id: String,
+    delegate_user_id: String,
+    #[serde(default)]
+    delegation_active: Option<String>,
+}
+
+async fn assign_head(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Path(id): Path<Uuid>,
+    Form(form): Form<HeadForm>,
+) -> Result<Response, WebError> {
+    require_admin(&user)?;
+    let assignment = DepartmentHeadAssignment {
+        head_user_id: Uuid::parse_str(&form.head_user_id).ok(),
+        delegate_user_id: Uuid::parse_str(&form.delegate_user_id).ok(),
+        delegation_active: form.delegation_active.as_deref() == Some("true"),
+    };
+    match user_admin::assign_department_head(&state.pool, &user, id, &assignment).await {
+        Ok(_) => Ok(Redirect::to("/admin/departments").into_response()),
+        Err(ApiError::BadRequest(message)) => render(&state, &user, Some(message)).await,
+        Err(err) => Err(err.into()),
+    }
 }
 
 async fn delete(

@@ -444,6 +444,30 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; min-width: 120px; }
 .stat strong { display: block; font-size: 1.4rem; }
 
+/* Approvals: nav count badge, inbox cards, approval trail. */
+.nav-badge {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+.approvals-filters { margin-bottom: var(--space-2); }
+.approval-card details summary { cursor: pointer; color: var(--accent); margin: var(--space-2) 0; }
+.approval-trail { margin: 0 0 var(--space-3); padding-left: 1.4rem; display: flex; flex-direction: column; gap: var(--space-1); }
+
+/* Admin users list. */
+.user-row-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-2); }
+.user-inactive { opacity: 0.75; }
+.role-checkboxes { border: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.role-checkboxes legend { width: 100%; margin-bottom: var(--space-1); font-size: 0.85rem; color: var(--text-muted); }
+
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14161a;

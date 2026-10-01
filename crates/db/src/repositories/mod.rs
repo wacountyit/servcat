@@ -1,4 +1,6 @@
+pub mod approval_chains;
 pub mod approvals;
+pub mod approver_groups;
 pub mod audit;
 pub mod catalog;
 pub mod checklists;

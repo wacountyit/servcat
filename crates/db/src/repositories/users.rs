@@ -1,10 +1,16 @@
-use servcat_model::{NewUser, Role, UpdateUser, User};
+use servcat_model::{NewUser, Role, RoleSet, UpdateUser, User};
 use uuid::Uuid;
 
 use crate::{DbError, Pool};
 
+/// `roles` is the user's granted roles as one comma-separated string,
+/// decoded into a `RoleSet` (see its `TryFrom`), so every way of loading a
+/// user carries their current roles without a second query.
 const SELECT: &str = "SELECT id, email, display_name, password_hash, external_idp_subject, \
-     department_id, manager_user_id, role, is_active, created_at, updated_at FROM users";
+     department_id, manager_user_id, \
+     (SELECT GROUP_CONCAT(ur.role_id ORDER BY ur.role_id) FROM user_roles ur \
+      WHERE ur.user_id = users.id) AS roles, \
+     is_active, created_at, updated_at FROM users";
 
 /// Inserts a new user. `password_hash` must already be an Argon2id hash
 /// (or `None` for an SSO-only account) -- this layer never sees, hashes, or
@@ -15,9 +21,10 @@ pub async fn create(
     password_hash: Option<&str>,
 ) -> Result<User, DbError> {
     let id = Uuid::new_v4();
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO users (id, email, display_name, password_hash, external_idp_subject, \
-         department_id, manager_user_id, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+         department_id, manager_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(&new.email)
@@ -26,9 +33,16 @@ pub async fn create(
     .bind(&new.external_idp_subject)
     .bind(new.department_id)
     .bind(new.manager_user_id)
-    .bind(new.role)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    for role in new.all_roles().granted() {
+        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+            .bind(id)
+            .bind(role)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
 
     get_by_id(pool, id).await?.ok_or_else(|| DbError::NotFound {
         entity: "user",
@@ -81,7 +95,8 @@ pub async fn list_active_by_role_in_department(
     department_id: Uuid,
 ) -> Result<Vec<User>, DbError> {
     let users = sqlx::query_as::<_, User>(&format!(
-        "{SELECT} WHERE role = ? AND department_id = ? AND is_active = TRUE ORDER BY display_name"
+        "{SELECT} WHERE EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = users.id AND r.role_id = ?) \
+         AND department_id = ? AND is_active = TRUE ORDER BY display_name"
     ))
     .bind(role)
     .bind(department_id)
@@ -92,21 +107,21 @@ pub async fn list_active_by_role_in_department(
 
 /// Note: `COALESCE` means `None` in the patch always leaves a field
 /// unchanged; there's currently no way to explicitly clear
-/// `department_id`/`manager_user_id` through this call.
+/// `department_id`/`manager_user_id` through this call (see
+/// `set_department_and_manager` for that). Roles are not touched here --
+/// use `set_roles`, which callers guard (last admin, current heads).
 pub async fn update(pool: &Pool, id: Uuid, patch: &UpdateUser) -> Result<Option<User>, DbError> {
     sqlx::query(
         "UPDATE users SET \
             display_name = COALESCE(?, display_name), \
             department_id = COALESCE(?, department_id), \
             manager_user_id = COALESCE(?, manager_user_id), \
-            role = COALESCE(?, role), \
             is_active = COALESCE(?, is_active) \
          WHERE id = ?",
     )
     .bind(&patch.display_name)
     .bind(patch.department_id)
     .bind(patch.manager_user_id)
-    .bind(patch.role)
     .bind(patch.is_active)
     .bind(id)
     .execute(pool)
@@ -147,6 +162,94 @@ pub async fn set_password_hash(pool: &Pool, id: Uuid, password_hash: &str) -> Re
 /// RESTRICT`, so a departed employee's history stays intact and auditable.
 pub async fn deactivate(pool: &Pool, id: Uuid) -> Result<(), DbError> {
     sqlx::query("UPDATE users SET is_active = FALSE WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Replaces a user's granted roles with `roles`, recording `granted_by` on
+/// each new grant, and returns `(granted, revoked)` so the caller can audit
+/// each change. `Requester` is implied and never stored.
+pub async fn set_roles(
+    pool: &Pool,
+    user_id: Uuid,
+    roles: &RoleSet,
+    granted_by: Option<Uuid>,
+) -> Result<(Vec<Role>, Vec<Role>), DbError> {
+    let mut tx = pool.begin().await?;
+    let current: Vec<(String,)> =
+        sqlx::query_as("SELECT role_id FROM user_roles WHERE user_id = ? FOR UPDATE")
+            .bind(user_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let current: Vec<Role> = current
+        .into_iter()
+        .filter_map(|(r,)| r.parse().ok())
+        .collect();
+    let granted: Vec<Role> = roles
+        .granted()
+        .iter()
+        .copied()
+        .filter(|r| !current.contains(r))
+        .collect();
+    let revoked: Vec<Role> = current
+        .iter()
+        .copied()
+        .filter(|r| !roles.granted().contains(r))
+        .collect();
+    for role in &granted {
+        sqlx::query("INSERT INTO user_roles (user_id, role_id, granted_by) VALUES (?, ?, ?)")
+            .bind(user_id)
+            .bind(role)
+            .bind(granted_by)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for role in &revoked {
+        sqlx::query("DELETE FROM user_roles WHERE user_id = ? AND role_id = ?")
+            .bind(user_id)
+            .bind(role)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok((granted, revoked))
+}
+
+/// Active users holding `role`.
+pub async fn count_active_with_role(pool: &Pool, role: Role) -> Result<i64, DbError> {
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM users u JOIN user_roles r ON r.user_id = u.id \
+         WHERE r.role_id = ? AND u.is_active = TRUE",
+    )
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
+}
+
+pub async fn list_by_department(pool: &Pool, department_id: Uuid) -> Result<Vec<User>, DbError> {
+    let users = sqlx::query_as::<_, User>(&format!(
+        "{SELECT} WHERE department_id = ? ORDER BY display_name"
+    ))
+    .bind(department_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(users)
+}
+
+/// Sets (or, with `None`, clears) a user's department and manager --
+/// unlike `update`, which can only ever set them.
+pub async fn set_department_and_manager(
+    pool: &Pool,
+    id: Uuid,
+    department_id: Option<Uuid>,
+    manager_user_id: Option<Uuid>,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET department_id = ?, manager_user_id = ? WHERE id = ?")
+        .bind(department_id)
+        .bind(manager_user_id)
         .bind(id)
         .execute(pool)
         .await?;

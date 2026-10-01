@@ -90,6 +90,10 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0012_self_help_checklists` | `service_checklist`, `service_checklist_item`, `service_checklist_bypass`, `checklist_event`, `checklist_draft`; (alters `workflow_instances`) | the self-help gate, its event log, saved progress, and `self_help_json` (the accepted attestation snapshot) |
 | `0013_intake_uploads` | `intake_uploads` | requester-attached files for `file` fields |
 
+| `0014_multi_role_users` | `roles`, `user_roles`; (drops `users.role`) | many-to-many roles; each user keeps their old role (the down migration keeps the most privileged one) |
+| `0015_department_heads_and_routing` | `approver_groups`, `approver_group_members`; (alters `departments`, `org_settings`) | department head/delegate, approver groups, fallback/escalation/reminder settings |
+| `0016_approval_chains` | `service_approval_steps`, `instance_approval_steps`; (alters `pending_approvals`, `workflow_instances`) | per-service approval chains, each request's snapshot, `superseded` approvals, child requests |
+
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
 
@@ -113,7 +117,13 @@ string, to keep indexes small.
      `answers_json`.
    - `AwaitingApproval`: calls into `approvals::create_for_instance`, which
      resolves the approver, writes `pending_approvals`, and notifies.
-   - `ReadyToSubmitTicket`: renders the definition's `field_mapping`
+   - `ReadyToSubmitTicket`: first asks `server::approval_chain::gate`;
+     a service with an approval chain snapshots it (resolving every step
+     up front, falling back to the fallback group, 409 otherwise) and the
+     request waits as `awaiting_approval` until every step passes. Each
+     active step gets one `pending_approvals` row per eligible approver
+     (siblings become `superseded` once one decides). Then child requests
+     are opened (`server::child_requests`), and it renders the definition's `field_mapping`
      templates against the collected answers, appends the labelled
      answers / fulfillment tasks / self-help attestation
      (`server::ticket_text`, `connectors::ticket_body`) to the target's

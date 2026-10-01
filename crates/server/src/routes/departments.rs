@@ -6,7 +6,9 @@ use axum::{
     routing::{get, patch, post},
 };
 use servcat_db::repositories::departments;
-use servcat_model::{Department, NewDepartment, Role, UpdateDepartment};
+use servcat_model::{
+    Department, DepartmentHeadAssignment, NewDepartment, Role, UpdateDepartment, UserProfile,
+};
 use uuid::Uuid;
 
 use crate::{auth::AuthUser, error::ApiError, state::AppState, uploads};
@@ -17,6 +19,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/departments", get(list).post(create))
         .route("/departments/{id}", patch(update).delete(delete))
+        .route("/departments/{id}/head", patch(assign_head))
+        .route("/departments/{id}/members", get(members))
         .route(
             "/departments/{id}/logo",
             post(upload_logo).delete(remove_logo),
@@ -112,4 +116,34 @@ async fn remove_logo(
         .await?
         .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
     Ok(Json(updated))
+}
+
+/// Replaces the department's head/delegate assignment (see
+/// `user_admin::assign_department_head` for the rules).
+async fn assign_head(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(assignment): Json<DepartmentHeadAssignment>,
+) -> Result<Json<Department>, ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    Ok(Json(
+        crate::user_admin::assign_department_head(&state.pool, &auth_user.0, id, &assignment)
+            .await?,
+    ))
+}
+
+async fn members(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<UserProfile>>, ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    Ok(Json(
+        servcat_db::repositories::users::list_by_department(&state.pool, id)
+            .await?
+            .into_iter()
+            .map(UserProfile::from)
+            .collect(),
+    ))
 }

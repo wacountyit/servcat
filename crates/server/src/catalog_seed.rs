@@ -19,8 +19,10 @@
 //!   still running the exact workflow the seed originally created (by name
 //!   and question keys -- workflow definitions are immutable, so that's a
 //!   reliable signal); and its included/not-included/needed copy, only if
-//!   that still matches what the seed originally wrote. After that, an
-//!   admin who changes any of it back is never overridden again.
+//!   that still matches what the seed originally wrote. Its approval chain
+//!   is set only together with replacing its original workflow, and only
+//!   if it has no chain yet. After that, an admin who changes any of it
+//!   back is never overridden again.
 //! - A removed (deactivated) item stays deactivated.
 //!
 //! See `routes: crate::web::pages::admin::catalog` for how this is exposed
@@ -30,11 +32,11 @@
 use serde::Deserialize;
 use servcat_db::{
     Pool,
-    repositories::{catalog, checklists, workflow_definitions},
+    repositories::{approval_chains, catalog, checklists, workflow_definitions},
 };
 use servcat_model::{
-    ApproverResolution, CatalogItemDetails, EndOutcome, FormField, InputType,
-    NewServiceCatalogItem, NewWorkflowDefinition, QuestionOption, ReplaceChecklist, Role,
+    ApprovalStepSpec, ApprovalStepType, CatalogItemDetails, EndOutcome, FormField, InputType,
+    NewServiceCatalogItem, NewWorkflowDefinition, QuestionOption, ReplaceChecklist,
     ServiceCatalogItem, ServiceKind, Step, StepKind, TargetUnit, UpdateServiceCatalogItem,
     WorkflowGraph,
 };
@@ -47,8 +49,11 @@ const SEED_JSON: &str = include_str!("../seed/starter_catalog.json");
 /// Bump when the seed file gains upgrades that existing installs should
 /// receive once (see the module docs). Revision 2: service kinds,
 /// self-help checklists, and structured (grouped yes/no, checkbox, radio,
-/// date, file) forms.
-pub const SEED_REVISION: i32 = 2;
+/// date, file) forms. Revision 3: approvals move out of the seeded
+/// workflow graphs into per-service approval chains (manager, then
+/// department head for equipment, then finance/security/data owner), and
+/// New Employee Account Creation opens linked equipment requests.
+pub const SEED_REVISION: i32 = 3;
 
 #[derive(Debug, Deserialize)]
 struct SeedItem {
@@ -69,6 +74,9 @@ struct SeedItem {
     published: bool,
     #[serde(default)]
     kind: ServiceKind,
+    /// Adds a department-head step right after the manager step.
+    #[serde(default)]
+    department_head_approval: bool,
     #[serde(default)]
     checklist: Option<ReplaceChecklist>,
     questions: Vec<SeedStep>,
@@ -78,11 +86,11 @@ struct SeedItem {
     /// workflow gets the new form; anything else is left alone.
     #[serde(default)]
     previous_field_keys: Option<Vec<String>>,
-    /// The included/not-included/needed copy an earlier seed revision
-    /// wrote, present only on items whose copy has changed since; replaced
-    /// only if the item's copy still matches it exactly.
+    /// The included/not-included/needed copy earlier seed revisions wrote,
+    /// present only on items whose copy has changed since; replaced only if
+    /// the item's copy still matches one of these exactly.
     #[serde(default)]
-    previous_details: Option<SeedDetails>,
+    previous_details: Vec<SeedDetails>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -209,6 +217,10 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
         if let Some(checklist) = &item.checklist {
             checklists::replace(pool, created.id, checklist).await?;
         }
+        let chain = approval_chain(item);
+        if !chain.is_empty() {
+            crate::approval_chain::set_service_steps(pool, None, &created, &chain).await?;
+        }
         catalog::set_seed_revision(pool, created.id, SEED_REVISION).await?;
 
         if !item.published {
@@ -265,15 +277,52 @@ fn question_keys(graph: &WorkflowGraph) -> Vec<String> {
         .collect()
 }
 
-/// Whether `current`'s workflow is still exactly the one an earlier seed
-/// revision created for `item` (see `SeedItem::previous_field_keys`).
+/// Whether `current`'s workflow is still one the seed itself created for
+/// `item` -- by name, and by asking either the current questions or the
+/// earlier revision's (`SeedItem::previous_field_keys`). Workflow
+/// definitions can't be edited in place, so this reliably means the admin
+/// hasn't pointed the item at a workflow of their own.
 fn is_original_seeded_workflow(
     definition: &servcat_model::WorkflowDefinition,
     item: &SeedItem,
 ) -> bool {
-    item.previous_field_keys.as_ref().is_some_and(|keys| {
-        definition.name == seeded_workflow_name(item) && question_keys(&definition.graph) == *keys
-    })
+    if definition.name != seeded_workflow_name(item) {
+        return false;
+    }
+    let keys = question_keys(&definition.graph);
+    keys == question_keys(&build_graph(&item.workflow_pattern, &item.questions))
+        || item.previous_field_keys.as_ref() == Some(&keys)
+}
+
+/// The item's approval chain, from its workflow pattern (the approvals
+/// earlier revisions baked into its graph), any extra review its catalog
+/// label promised, and the department-head flag.
+fn approval_chain(item: &SeedItem) -> Vec<ApprovalStepSpec> {
+    let mut steps = match item.workflow_pattern {
+        WorkflowPattern::SimpleTicket | WorkflowPattern::InfoOnly => vec![],
+        WorkflowPattern::ManagerApprovalTicket => vec![ApprovalStepType::Manager],
+        WorkflowPattern::FinanceApprovalTicket => {
+            vec![ApprovalStepType::Manager, ApprovalStepType::Finance]
+        }
+        WorkflowPattern::SecurityApprovalTicket => {
+            vec![ApprovalStepType::Manager, ApprovalStepType::Security]
+        }
+    };
+    let label = item.approval_label.to_lowercase();
+    if label.contains("data owner") {
+        steps.push(ApprovalStepType::DataOwner);
+    }
+    if label.contains("security") && !steps.contains(&ApprovalStepType::Security) {
+        steps.push(ApprovalStepType::Security);
+    }
+    if item.department_head_approval {
+        let at = steps
+            .iter()
+            .position(|s| *s == ApprovalStepType::Manager)
+            .map_or(0, |i| i + 1);
+        steps.insert(at, ApprovalStepType::DepartmentHead);
+    }
+    steps.into_iter().map(ApprovalStepSpec::new).collect()
 }
 
 /// Applies this revision's upgrades to an already-seeded item, each only
@@ -301,19 +350,21 @@ async fn upgrade(
         is_active: None,
     };
 
-    if current.kind == ServiceKind::Request && item.kind != ServiceKind::Request {
+    let before_revision_2 = current.seed_revision < 2;
+    if before_revision_2
+        && current.kind == ServiceKind::Request
+        && item.kind != ServiceKind::Request
+    {
         patch.kind = Some(item.kind);
     }
 
     let details = current.details();
-    if let Some(previous) = &item.previous_details
-        && *previous
-            == (SeedDetails {
-                included: details.included.clone(),
-                not_included: details.not_included.clone(),
-                needed: details.needed.clone(),
-            })
-    {
+    let current_copy = SeedDetails {
+        included: details.included.clone(),
+        not_included: details.not_included.clone(),
+        needed: details.needed.clone(),
+    };
+    if item.previous_details.contains(&current_copy) {
         patch.details = Some(CatalogItemDetails {
             included: item.included.clone(),
             not_included: item.not_included.clone(),
@@ -327,7 +378,8 @@ async fn upgrade(
         changed = true;
     }
 
-    if let Some(checklist) = &item.checklist
+    if before_revision_2
+        && let Some(checklist) = &item.checklist
         && checklists::get_for_service(pool, current.id)
             .await?
             .is_none()
@@ -336,14 +388,29 @@ async fn upgrade(
         changed = true;
     }
 
-    if item.previous_field_keys.is_some()
-        && let Some(definition) =
-            workflow_definitions::get_by_id(pool, current.workflow_definition_id).await?
+    if let Some(definition) =
+        workflow_definitions::get_by_id(pool, current.workflow_definition_id).await?
         && is_original_seeded_workflow(&definition, item)
     {
-        let workflow = create_workflow(pool, item, Some(&definition), created_by).await?;
-        catalog::set_workflow_definition(pool, current.id, workflow.id).await?;
-        changed = true;
+        let new_graph = build_graph(&item.workflow_pattern, &item.questions);
+        if serde_json::to_value(&definition.graph).ok() != serde_json::to_value(&new_graph).ok() {
+            let workflow = create_workflow(pool, item, Some(&definition), created_by).await?;
+            catalog::set_workflow_definition(pool, current.id, workflow.id).await?;
+            changed = true;
+        }
+        // The replaced graph's approval steps live on as the chain.
+        let chain = approval_chain(item);
+        if !chain.is_empty()
+            && approval_chains::service_steps(pool, current.id)
+                .await?
+                .is_empty()
+        {
+            let current = catalog::get_by_id(pool, current.id)
+                .await?
+                .ok_or(ApiError::Internal)?;
+            crate::approval_chain::set_service_steps(pool, None, &current, &chain).await?;
+            changed = true;
+        }
     }
 
     Ok(changed)
@@ -369,77 +436,23 @@ pub fn seed_item_count() -> usize {
     parse_seed_items().len()
 }
 
-/// Builds the step graph for one of the five reusable patterns. Every
-/// pattern starts with the item's own Question steps (in the order given),
-/// then branches into whichever approval/ticket tail that pattern needs.
-/// `entry_step_id` is simply the first step actually produced, so this
-/// still does the right thing in the (seed data shouldn't ever produce
-/// this) case of an item with zero questions.
+/// Builds the step graph for one of the five reusable patterns: the item's
+/// own Question/Group steps (in the order given), then submitting a ticket
+/// -- or, for `InfoOnly`, just finishing. Approvals aren't part of the
+/// graph: they're the item's approval chain (`approval_chain`), which gates
+/// the ticket. `entry_step_id` is simply the first step actually produced,
+/// so this still does the right thing in the (seed data shouldn't ever
+/// produce this) case of an item with zero questions.
 fn build_graph(pattern: &WorkflowPattern, questions: &[SeedStep]) -> WorkflowGraph {
     let mut steps = Vec::new();
-
     match pattern {
-        WorkflowPattern::SimpleTicket => {
-            append_questions(&mut steps, questions, "submit");
-            push_submit_and_ends(&mut steps, "submit", "end_completed", None);
-        }
         WorkflowPattern::InfoOnly => {
             append_questions(&mut steps, questions, "end_completed");
             steps.push(end_step("end_completed", EndOutcome::Completed));
         }
-        WorkflowPattern::ManagerApprovalTicket => {
-            append_questions(&mut steps, questions, "manager_approval");
-            steps.push(Step {
-                id: "manager_approval".to_string(),
-                label: "Manager approval".to_string(),
-                kind: StepKind::WaitForApproval {
-                    approver_resolution: ApproverResolution::ManagerOfRequester,
-                    on_approve: "submit".to_string(),
-                    on_reject: "end_rejected".to_string(),
-                    timeout_seconds: None,
-                },
-            });
-            push_submit_and_ends(&mut steps, "submit", "end_completed", Some("end_rejected"));
-        }
-        WorkflowPattern::SecurityApprovalTicket | WorkflowPattern::FinanceApprovalTicket => {
-            let (second_id, second_label) = match pattern {
-                WorkflowPattern::SecurityApprovalTicket => (
-                    "security_approval",
-                    "Security approval (placeholder: routes to any \"Approver\"-role user in \
-                     the requester's department -- reassign this step once your organization's \
-                     real security approver/team is set up)",
-                ),
-                _ => (
-                    "finance_approval",
-                    "Finance approval (placeholder: routes to any \"Approver\"-role user in the \
-                     requester's department -- reassign this step once your organization's real \
-                     finance approver/team is set up)",
-                ),
-            };
-            append_questions(&mut steps, questions, "manager_approval");
-            steps.push(Step {
-                id: "manager_approval".to_string(),
-                label: "Manager approval".to_string(),
-                kind: StepKind::WaitForApproval {
-                    approver_resolution: ApproverResolution::ManagerOfRequester,
-                    on_approve: second_id.to_string(),
-                    on_reject: "end_rejected".to_string(),
-                    timeout_seconds: None,
-                },
-            });
-            steps.push(Step {
-                id: second_id.to_string(),
-                label: second_label.to_string(),
-                kind: StepKind::WaitForApproval {
-                    approver_resolution: ApproverResolution::RoleInDepartment {
-                        role: Role::Approver,
-                    },
-                    on_approve: "submit".to_string(),
-                    on_reject: "end_rejected".to_string(),
-                    timeout_seconds: None,
-                },
-            });
-            push_submit_and_ends(&mut steps, "submit", "end_completed", Some("end_rejected"));
+        _ => {
+            append_questions(&mut steps, questions, "submit");
+            push_submit_and_ends(&mut steps, "submit", "end_completed", None);
         }
     }
 
@@ -661,13 +674,126 @@ mod tests {
                 "notes"
             ]
         );
-        // The ticket can route the equipment/phone/door pieces to their teams.
+        // Door/camera access is routed as a task; equipment and phones open
+        // child requests instead (see the next test).
         let queues: std::collections::HashSet<String> =
             servcat_workflow_engine::labels::graph_fields(&graph)
                 .into_iter()
                 .filter_map(|f| f.queue)
                 .collect();
-        assert_eq!(queues.len(), 3);
+        assert_eq!(
+            queues.into_iter().collect::<Vec<_>>(),
+            ["Security & Physical Access"]
+        );
+    }
+
+    #[test]
+    fn approval_chains_keep_every_existing_approval_and_add_department_heads() {
+        let items = parse_seed_items();
+        let chain = |slug: &str| {
+            approval_chain(items.iter().find(|i| i.slug == slug).unwrap())
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            chain("new-computer-request"),
+            ["manager", "department_head", "finance"]
+        );
+        assert_eq!(
+            chain("peripherals-and-accessories"),
+            ["manager", "department_head"]
+        );
+        assert_eq!(
+            chain("new-telephone-request"),
+            ["manager", "department_head"]
+        );
+        assert_eq!(chain("new-employee-account-creation"), ["manager"]);
+        assert_eq!(
+            chain("directory-shared-folder-access"),
+            ["manager", "data_owner"]
+        );
+        assert_eq!(
+            chain("new-software-installation-or-purchase"),
+            ["manager", "finance", "security"]
+        );
+        assert_eq!(
+            chain("privileged-administrator-access"),
+            ["manager", "security"]
+        );
+        assert!(chain("password-reset").is_empty());
+
+        for item in &items {
+            let steps = approval_chain(item);
+            // Never weaker than what the earlier graph asked for.
+            match item.workflow_pattern {
+                WorkflowPattern::ManagerApprovalTicket
+                | WorkflowPattern::FinanceApprovalTicket
+                | WorkflowPattern::SecurityApprovalTicket => {
+                    assert_eq!(
+                        steps[0].step_type,
+                        ApprovalStepType::Manager,
+                        "{}",
+                        item.slug
+                    )
+                }
+                _ => {}
+            }
+            if matches!(
+                item.kind,
+                ServiceKind::Troubleshooting | ServiceKind::Urgent
+            ) {
+                assert!(
+                    !steps
+                        .iter()
+                        .any(|s| s.step_type == ApprovalStepType::DepartmentHead),
+                    "{} must not get a department-head gate",
+                    item.slug
+                );
+            }
+            let graph = build_graph(&item.workflow_pattern, &item.questions);
+            assert!(
+                !graph
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s.kind, StepKind::WaitForApproval { .. })),
+                "{}'s approvals belong in its chain, not its graph",
+                item.slug
+            );
+        }
+    }
+
+    #[test]
+    fn new_employee_equipment_opens_child_requests_for_seeded_services() {
+        let items = parse_seed_items();
+        let item = items
+            .iter()
+            .find(|i| i.slug == "new-employee-account-creation")
+            .unwrap();
+        let graph = build_graph(&item.workflow_pattern, &item.questions);
+        let children: Vec<(String, String)> = servcat_workflow_engine::labels::graph_fields(&graph)
+            .into_iter()
+            .filter_map(|f| f.child_service.map(|c| (f.field_key, c)))
+            .collect();
+        assert_eq!(
+            children,
+            [
+                (
+                    "needs_desk_phone".to_string(),
+                    "new-telephone-request".to_string()
+                ),
+                ("needs_work_cell".into(), "new-mobile-device-request".into()),
+                ("computer_desktop".into(), "new-computer-request".into()),
+                ("computer_laptop".into(), "new-computer-request".into()),
+            ]
+        );
+        for (_, slug) in children {
+            let child = items
+                .iter()
+                .find(|i| i.slug == slug)
+                .expect("child service is seeded");
+            assert!(child.department_head_approval, "{slug}");
+        }
     }
 
     #[test]

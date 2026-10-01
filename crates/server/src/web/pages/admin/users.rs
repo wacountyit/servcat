@@ -1,19 +1,21 @@
 use askama::Template;
 use axum::{
     Form, Router,
+    body::Bytes,
     extract::{Path, State},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
 use servcat_db::repositories::{audit, departments, users};
-use servcat_model::{Department, NewAuditLogEntry, NewUser, Role, UpdateUser};
+use servcat_model::{Department, NewAuditLogEntry, NewUser, Role, UpdateUser, User};
 use uuid::Uuid;
 
 use crate::{
     auth::hash_password,
     error::ApiError,
     state::AppState,
+    user_admin,
     web::{
         layout::Layout,
         render::{WebError, html},
@@ -30,13 +32,26 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/users/{id}/deactivate", post(deactivate))
 }
 
+struct RoleCheckbox {
+    value: &'static str,
+    label: &'static str,
+    checked: bool,
+}
+
 struct UserRow {
     id: Uuid,
     email: String,
     display_name: String,
-    role: Role,
-    department_id: Option<Uuid>,
+    role_labels: String,
+    roles: Vec<RoleCheckbox>,
+    department_id: String,
+    manager_user_id: String,
     is_active: bool,
+}
+
+struct Choice {
+    id: String,
+    name: String,
 }
 
 #[derive(Template)]
@@ -45,65 +60,145 @@ struct UsersTemplate {
     layout: Layout,
     admin_section: &'static str,
     users: Vec<UserRow>,
-    departments: Vec<Department>,
+    departments: Vec<Choice>,
+    managers: Vec<Choice>,
+    new_user_roles: Vec<RoleCheckbox>,
     current_user_id: Uuid,
+    error: Option<String>,
+}
+
+fn role_checkboxes(user: Option<&User>) -> Vec<RoleCheckbox> {
+    Role::GRANTABLE
+        .iter()
+        .map(|role| RoleCheckbox {
+            value: role.as_str(),
+            label: role.label(),
+            checked: user.is_some_and(|u| u.has_role(*role)),
+        })
+        .collect()
 }
 
 async fn list(State(state): State<AppState>, WebUser(user): WebUser) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let layout = Layout::load(&state, &user, "admin").await?;
-    let all_users = users::list(&state.pool, true)
-        .await?
-        .into_iter()
+    render(&state, &user, None).await
+}
+
+async fn render(
+    state: &AppState,
+    user: &User,
+    error: Option<String>,
+) -> Result<Response, WebError> {
+    let layout = Layout::load(state, user, "admin").await?;
+    let all_users = users::list(&state.pool, true).await?;
+    let managers = all_users
+        .iter()
+        .filter(|u| u.is_active)
+        .map(|u| Choice {
+            id: u.id.to_string(),
+            name: u.display_name.clone(),
+        })
+        .collect();
+    let rows = all_users
+        .iter()
         .map(|u| UserRow {
             id: u.id,
-            email: u.email,
-            display_name: u.display_name,
-            role: u.role,
-            department_id: u.department_id,
+            email: u.email.clone(),
+            display_name: u.display_name.clone(),
+            role_labels: u.roles.labels(),
+            roles: role_checkboxes(Some(u)),
+            department_id: u.department_id.map(|d| d.to_string()).unwrap_or_default(),
+            manager_user_id: u.manager_user_id.map(|m| m.to_string()).unwrap_or_default(),
             is_active: u.is_active,
         })
         .collect();
-    let all_departments = departments::list(&state.pool).await?;
-    Ok(html(UsersTemplate {
-        layout,
-        admin_section: "users",
-        users: all_users,
-        departments: all_departments,
-        current_user_id: user.id,
-    }))
+    let departments = departments::list(&state.pool)
+        .await?
+        .into_iter()
+        .map(|d: Department| Choice {
+            id: d.id.to_string(),
+            name: d.name,
+        })
+        .collect();
+    let status = if error.is_some() {
+        axum::http::StatusCode::BAD_REQUEST
+    } else {
+        axum::http::StatusCode::OK
+    };
+    Ok((
+        status,
+        html(UsersTemplate {
+            layout,
+            admin_section: "users",
+            users: rows,
+            departments,
+            managers,
+            new_user_roles: role_checkboxes(None),
+            current_user_id: user.id,
+            error,
+        }),
+    )
+        .into_response())
 }
 
-#[derive(Deserialize)]
-struct CreateUserForm {
-    email: String,
-    display_name: String,
-    password: String,
-    role: String,
+/// The users page's forms repeat `role` (one per checked box), which
+/// `axum::Form` can't collect, so both handlers parse the body by hand.
+fn form_values(body: &[u8]) -> Vec<(String, String)> {
+    url::form_urlencoded::parse(body)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect()
+}
+
+fn first<'a>(values: &'a [(String, String)], key: &str) -> &'a str {
+    values
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("")
+}
+
+fn roles_in(values: &[(String, String)]) -> Result<servcat_model::RoleSet, ApiError> {
+    user_admin::parse_roles(
+        values
+            .iter()
+            .filter(|(k, _)| k == "role")
+            .map(|(_, v)| v.as_str()),
+    )
+}
+
+fn optional_id(value: &str) -> Option<Uuid> {
+    Uuid::parse_str(value).ok()
 }
 
 async fn create(
     State(state): State<AppState>,
     WebUser(user): WebUser,
-    Form(form): Form<CreateUserForm>,
+    body: Bytes,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let role: Role = form
-        .role
-        .parse()
-        .map_err(|_| WebError(ApiError::BadRequest("invalid role".into())))?;
-    let password_hash = hash_password(&form.password)?;
+    let values = form_values(&body);
+    let roles = roles_in(&values)?;
+    let password = first(&values, "password");
+    if password.chars().count() < 12 {
+        return render(
+            &state,
+            &user,
+            Some("Passwords must be at least 12 characters.".into()),
+        )
+        .await;
+    }
+    let password_hash = hash_password(password)?;
 
     let created = users::create(
         &state.pool,
         &NewUser {
-            email: form.email,
-            display_name: form.display_name,
+            email: first(&values, "email").trim().to_string(),
+            display_name: first(&values, "display_name").trim().to_string(),
             password: None,
             external_idp_subject: None,
-            department_id: None,
-            manager_user_id: None,
-            role,
+            department_id: optional_id(first(&values, "department_id")),
+            manager_user_id: optional_id(first(&values, "manager_user_id")),
+            roles: roles.granted().to_vec(),
+            role: None,
         },
         Some(&password_hash),
     )
@@ -117,7 +212,7 @@ async fn create(
             entity_type: "user".into(),
             entity_id: Some(created.id.to_string()),
             metadata_json: Some(
-                serde_json::json!({ "email": created.email, "role": created.role }),
+                serde_json::json!({ "email": created.email, "roles": created.roles }),
             ),
         },
     )
@@ -126,44 +221,50 @@ async fn create(
     Ok(Redirect::to("/admin/users").into_response())
 }
 
-#[derive(Deserialize)]
-struct UpdateUserForm {
-    role: String,
-    department_id: Option<String>,
-    manager_user_id: Option<String>,
-    is_active: Option<String>,
-}
-
 async fn update(
     State(state): State<AppState>,
     WebUser(user): WebUser,
     Path(id): Path<Uuid>,
-    Form(form): Form<UpdateUserForm>,
+    body: Bytes,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let role: Role = form
-        .role
-        .parse()
-        .map_err(|_| WebError(ApiError::BadRequest("invalid role".into())))?;
-    let department_id = form
-        .department_id
-        .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(&s).ok());
-    let manager_user_id = form
-        .manager_user_id
-        .filter(|s| !s.is_empty())
-        .and_then(|s| Uuid::parse_str(&s).ok());
-    let is_active = form.is_active.as_deref() == Some("true");
+    let values = form_values(&body);
+    let is_active = first(&values, "is_active") == "true";
+    let department_id = optional_id(first(&values, "department_id"));
+    let manager_user_id = optional_id(first(&values, "manager_user_id"));
+    if manager_user_id == Some(id) {
+        return render(
+            &state,
+            &user,
+            Some("A user can't be their own manager.".into()),
+        )
+        .await;
+    }
 
+    let result = async {
+        if !is_active {
+            user_admin::ensure_can_deactivate(&state.pool, &user, id).await?;
+        }
+        // Role checkboxes are only on the active-user form; reactivating
+        // keeps whatever roles the user already had.
+        if values.iter().any(|(k, _)| k == "roles_submitted") {
+            user_admin::set_roles(&state.pool, &user, id, &roles_in(&values)?).await?;
+        }
+        Ok::<_, ApiError>(())
+    }
+    .await;
+    if let Err(err @ (ApiError::Conflict(_) | ApiError::BadRequest(_))) = result {
+        return render(&state, &user, Some(err.to_string())).await;
+    }
+    result?;
+
+    users::set_department_and_manager(&state.pool, id, department_id, manager_user_id).await?;
     let updated = users::update(
         &state.pool,
         id,
         &UpdateUser {
-            display_name: None,
-            department_id,
-            manager_user_id,
-            role: Some(role),
             is_active: Some(is_active),
+            ..Default::default()
         },
     )
     .await?
@@ -176,7 +277,11 @@ async fn update(
             action: "user.update".into(),
             entity_type: "user".into(),
             entity_id: Some(updated.id.to_string()),
-            metadata_json: None,
+            metadata_json: Some(serde_json::json!({
+                "department_id": department_id,
+                "manager_user_id": manager_user_id,
+                "is_active": is_active,
+            })),
         },
     )
     .await?;
@@ -184,16 +289,20 @@ async fn update(
     Ok(Redirect::to("/admin/users").into_response())
 }
 
+#[derive(Deserialize)]
+struct Empty {}
+
 async fn deactivate(
     State(state): State<AppState>,
     WebUser(user): WebUser,
     Path(id): Path<Uuid>,
+    Form(_): Form<Empty>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    if user.id == id {
-        return Err(WebError(ApiError::BadRequest(
-            "you cannot deactivate your own account".into(),
-        )));
+    if let Err(err @ (ApiError::Conflict(_) | ApiError::BadRequest(_))) =
+        user_admin::ensure_can_deactivate(&state.pool, &user, id).await
+    {
+        return render(&state, &user, Some(err.to_string())).await;
     }
 
     users::deactivate(&state.pool, id).await?;

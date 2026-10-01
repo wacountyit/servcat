@@ -21,6 +21,7 @@ pub fn field(key: &str, label: &str, input_type: InputType) -> FormField {
         show_if: None,
         file: None,
         queue: None,
+        child_service: None,
     }
 }
 
@@ -39,6 +40,7 @@ pub fn needs_group() -> Step {
                 field("start_date", "Start date", InputType::Date),
                 FormField {
                     queue: Some("Telephone & Mobile".into()),
+                    child_service: None,
                     ..field("desk_phone", "Needs desk phone", InputType::YesNo)
                 },
                 field(

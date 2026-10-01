@@ -6,7 +6,7 @@ use axum::{
 };
 use serde::Deserialize;
 use servcat_db::repositories::users;
-use servcat_model::{NewUser, Role, User};
+use servcat_model::{NewUser, User};
 
 use crate::{
     auth::{self, TokenResponse},
@@ -106,7 +106,8 @@ async fn provision_or_link_user(
             external_idp_subject: Some(identity.external_idp_subject.clone()),
             department_id: None,
             manager_user_id: None,
-            role: Role::Requester,
+            roles: vec![],
+            role: None,
         },
         None,
     )

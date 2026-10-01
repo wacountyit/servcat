@@ -1,7 +1,11 @@
+mod approval_chain;
+mod approval_reminders;
 mod auth;
 mod catalog_seed;
+mod child_requests;
 mod config;
 mod connector_registry;
+mod demo_seed;
 mod error;
 mod expiry_handler;
 mod intake_files;
@@ -9,12 +13,14 @@ mod intake_files;
 mod integration_tests;
 mod orchestrator;
 mod routes;
+mod routing_admin;
 mod self_help;
 mod sso;
 mod state;
 mod ticket_text;
 mod timezone;
 mod uploads;
+mod user_admin;
 mod web;
 
 use std::{sync::Arc, time::Duration};
@@ -45,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
     let pool = servcat_db::connect_and_migrate(&config.database_url).await?;
 
     bootstrap_admin(&pool, &config).await?;
+    routing_admin::ensure_default_groups(&pool).await?;
     auto_seed_catalog(&pool).await?;
     org_settings::seed_default(
         &pool,
@@ -52,6 +59,16 @@ async fn main() -> anyhow::Result<()> {
         config.bootstrap_allow_local_signup,
     )
     .await?;
+
+    match &config.demo_user_password {
+        Some(password) if password.chars().count() >= 12 => {
+            demo_seed::run(&pool, password, config.bootstrap_admin_email.as_deref()).await?;
+        }
+        Some(_) => tracing::warn!(
+            "SEED_DEMO_DATA is set but DEMO_USER_PASSWORD is under 12 characters; skipping demo data"
+        ),
+        None => {}
+    }
 
     let mailer: Option<Arc<servcat_approvals::Mailer>> = match &config.smtp {
         Some(smtp) => Some(Arc::new(servcat_approvals::Mailer::new(
@@ -100,6 +117,8 @@ async fn main() -> anyhow::Result<()> {
         Duration::from_secs(60),
     );
 
+    approval_reminders::spawn(state.clone(), Duration::from_secs(15 * 60));
+
     let app = routes::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(state.config.bind_addr).await?;
     tracing::info!(addr = %state.config.bind_addr, "servcat-server listening");
@@ -126,11 +145,7 @@ async fn bootstrap_admin(pool: &servcat_db::Pool, config: &AppConfig) -> anyhow:
     if users::get_by_email(pool, email).await?.is_some() {
         return Ok(());
     }
-    if !users::list(pool, true)
-        .await?
-        .iter()
-        .all(|u| u.role != Role::Admin)
-    {
+    if !users::list(pool, true).await?.iter().all(|u| !u.is_admin()) {
         return Ok(());
     }
 
@@ -144,7 +159,8 @@ async fn bootstrap_admin(pool: &servcat_db::Pool, config: &AppConfig) -> anyhow:
             external_idp_subject: None,
             department_id: None,
             manager_user_id: None,
-            role: Role::Admin,
+            roles: vec![Role::Admin],
+            role: None,
         },
         Some(&password_hash),
     )
@@ -179,7 +195,7 @@ async fn auto_seed_catalog(pool: &servcat_db::Pool) -> anyhow::Result<()> {
     let Some(admin) = users::list(pool, true)
         .await?
         .into_iter()
-        .find(|u| u.role == Role::Admin)
+        .find(|u| u.is_admin())
     else {
         return Ok(());
     };

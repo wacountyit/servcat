@@ -1,9 +1,10 @@
-use servcat_model::{OrgSettings, UpdateOrgSettings};
+use servcat_model::{OrgSettings, RoutingSettings, UpdateOrgSettings};
 
 use crate::{DbError, Pool};
 
-const SELECT: &str = "SELECT app_name, logo_url, allow_local_signup, timezone, updated_at \
-     FROM org_settings WHERE id = 1";
+const SELECT: &str = "SELECT app_name, logo_url, allow_local_signup, timezone, \
+     fallback_approver_group_id, support_contact, head_self_escalation, approval_reminder_days, \
+     escalate_to_delegate, updated_at FROM org_settings WHERE id = 1";
 
 /// Inserts the single settings row the first time the server starts against
 /// a fresh database (no-op once it exists) -- same bootstrap-once pattern as
@@ -56,5 +57,23 @@ pub async fn set_logo_url(pool: &Pool, logo_url: Option<&str>) -> Result<OrgSett
         .execute(pool)
         .await?;
 
+    get(pool).await
+}
+
+pub async fn update_routing(
+    pool: &Pool,
+    routing: &RoutingSettings,
+) -> Result<OrgSettings, DbError> {
+    sqlx::query(
+        "UPDATE org_settings SET fallback_approver_group_id = ?, support_contact = ?, \
+         head_self_escalation = ?, approval_reminder_days = ?, escalate_to_delegate = ? WHERE id = 1",
+    )
+    .bind(routing.fallback_approver_group_id)
+    .bind(&routing.support_contact)
+    .bind(routing.head_self_escalation)
+    .bind(routing.approval_reminder_days)
+    .bind(routing.escalate_to_delegate)
+    .execute(pool)
+    .await?;
     get(pool).await
 }

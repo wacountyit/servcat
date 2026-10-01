@@ -31,6 +31,13 @@ docker run -d --name servcat-test-db -e MARIADB_ROOT_PASSWORD=testroot \
 TEST_DATABASE_URL=mysql://root:testroot@127.0.0.1:33307 cargo test --workspace
 ```
 
+They also cover: approval chains (manager -> head -> finance before any
+ticket, same-approver skips, head escalation, the fallback group, every
+routing problem's specific code, delegates, reminders, rejection, nobody
+approving their own request, child requests from a new-hire form),
+multi-role permissions on every admin API route and page, role-change
+guards, and users/roles surviving migrations 0014-0016 up, down, and up.
+
 They cover: the self-help gate (no attestation, a missing item, a stale
 version, an edited checklist, and an unknown bypass all get 422; a complete
 attestation or a valid bypass gets 200; urgent/request items are never
