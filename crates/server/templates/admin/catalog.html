@@ -9,15 +9,16 @@
 {% endif %}
 
 <table>
-  <thead><tr><th>Name</th><th>Category</th><th>Target</th><th>Approval</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Category</th><th>Kind</th><th>Target</th><th>Approval</th><th>Status</th><th></th></tr></thead>
   <tbody>
     {% if items.is_empty() %}
-    <tr><td colspan="6" class="hint">No catalog items yet. Load the starter catalog or add one below.</td></tr>
+    <tr><td colspan="7" class="hint">No catalog items yet. Load the starter catalog or add one below.</td></tr>
     {% endif %}
     {% for item in items %}
     <tr>
       <td>{{ item.name }}</td>
       <td>{% if let Some(category) = item.category %}{{ category }}{% endif %}</td>
+      <td>{% if item.kind.as_str() == "troubleshooting" %}<span class="badge badge-self-help">Self-help first</span>{% else if item.kind.as_str() == "urgent" %}<span class="badge badge-urgent">Urgent</span>{% else %}Request{% endif %}</td>
       <td>{% if let Some(target) = item.target_display() %}{{ target }}{% endif %}</td>
       <td>{% if let Some(approval) = item.approval_label %}{{ approval }}{% endif %}</td>
       <td>
@@ -25,6 +26,7 @@
       </td>
       <td class="row-form">
         <a href="/admin/catalog/{{ item.id }}/edit" class="button-secondary">Edit</a>
+        <a href="/admin/catalog/{{ item.id }}/checklist" class="button-secondary">Self-help</a>
         <form method="post" action="/admin/catalog/{{ item.id }}/toggle" class="inline-form">
           {% if item.is_active %}
           <input type="hidden" name="is_active" value="false">
@@ -46,7 +48,9 @@
   </form>
   <span class="hint">
     Adds any of the {{ seed_item_count }} starter items you don't already
-    have; never overwrites items you've edited or removed.
+    have, and applies starter-catalog upgrades (structured forms, self-help
+    checklists) to starter items once each; never overwrites items or
+    checklists you've edited, and never re-adds items you've removed.
   </span>
 </div>
 

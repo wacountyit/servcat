@@ -4,43 +4,91 @@
 <h1>{{ catalog_item_name }}</h1>
 <p><span class="badge badge-{{ instance.status.as_str() }}">{{ instance.status.label() }}</span></p>
 
-{% if let Some(q) = question %}
+{% if let Some(step) = step %}
 <div class="card">
-  <form method="post" action="/requests/{{ instance.id }}/answer" class="stacked-form">
-    <input type="hidden" name="field_key" value="{{ q.field_key }}">
-    <label>
-      {{ q.label }}
-      {% match q.input_type %}
-        {% when InputType::Text %}
-          <input type="text" name="value" {% if q.required %}required{% endif %}>
-        {% when InputType::TextArea %}
-          <textarea name="value" rows="4" {% if q.required %}required{% endif %}></textarea>
-        {% when InputType::Number %}
-          <input type="number" step="any" name="value" {% if q.required %}required{% endif %}>
-        {% when InputType::Date %}
-          <input type="date" name="value" {% if q.required %}required{% endif %}>
-        {% when InputType::Boolean %}
-          <select name="value" {% if q.required %}required{% endif %}>
-            <option value="">-- choose --</option>
-            <option value="true">Yes</option>
-            <option value="false">No</option>
-          </select>
-        {% when InputType::Select %}
-          <select name="value" {% if q.required %}required{% endif %}>
-            <option value="">-- choose --</option>
-            {% for opt in q.options %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
-            {% endfor %}
-          </select>
-        {% when InputType::MultiSelect %}
-          <input type="text" name="value" placeholder="comma-separated values">
+  {% if !step.errors.is_empty() %}
+  <div class="alert alert-error" role="alert" tabindex="-1" id="form-errors">
+    <p style="margin:0 0 6px"><strong>Please fix the following:</strong></p>
+    <ul style="margin:0">
+      {% for (target, label, message) in step.errors %}
+      <li><a href="#{{ target }}">{{ label }}</a>: {{ message }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <form method="post" action="/requests/{{ instance.id }}/answer" class="stacked-form intake-form"
+        enctype="multipart/form-data">
+    <input type="hidden" name="step_id" value="{{ step.step_id }}">
+    {% if !step.is_single %}<h2 style="margin:0">{{ step.title }}</h2>{% endif %}
+
+    {% for f in step.fields %}
+    <div class="field{% if f.error.is_some() %} field-invalid{% endif %}" id="wrap-{{ f.dom_id }}"
+         {% if !f.show_if_field.is_empty() %}data-show-if-field="{{ f.show_if_field }}" data-show-if-equals="{{ f.show_if_equals }}"{% endif %}>
+      {% if f.is_fieldset() %}
+      <fieldset id="{{ f.dom_id }}" aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error">
+        <legend class="field-label">{{ f.label }}{% if !f.required %} <span class="hint">(optional)</span>{% endif %}</legend>
+        {% if f.widget == "yes_no" %}
+        <div class="choice-row">
+          <label class="choice"><input type="radio" name="{{ f.key }}" value="true" {% if f.yes %}checked{% endif %} {% if f.native_required %}required{% endif %}> Yes</label>
+          <label class="choice"><input type="radio" name="{{ f.key }}" value="false" {% if f.no %}checked{% endif %}> No</label>
+        </div>
+        {% else if f.widget == "radio" %}
+        {% for o in f.options %}
+        <label class="choice" for="{{ o.dom_id }}"><input type="radio" id="{{ o.dom_id }}" name="{{ f.key }}" value="{{ o.value }}" {% if o.checked || f.value == o.value %}checked{% endif %} {% if f.native_required %}required{% endif %}> <span>{{ o.label }}{% if let Some(help) = o.help %} <span class="hint">{{ help }}</span>{% endif %}</span></label>
+        {% endfor %}
         {% else %}
-          <input type="text" name="value" {% if q.required %}required{% endif %}>
-      {% endmatch %}
-    </label>
-    <button type="submit" class="primary">Submit</button>
+        {% for o in f.options %}
+        <label class="choice" for="{{ o.dom_id }}"><input type="checkbox" id="{{ o.dom_id }}" name="{{ f.key }}" value="{{ o.value }}" {% if o.checked %}checked{% endif %}> <span>{{ o.label }}{% if let Some(help) = o.help %} <span class="hint">{{ help }}</span>{% endif %}</span></label>
+        {% endfor %}
+        {% endif %}
+      </fieldset>
+      {% else if f.widget == "checkbox" %}
+      <label class="choice" for="{{ f.dom_id }}">
+        <input type="checkbox" id="{{ f.dom_id }}" name="{{ f.key }}" value="true" {% if f.checked %}checked{% endif %}
+               aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error">
+        <span>{{ f.label }}</span>
+      </label>
+      {% else %}
+      <label class="field-label" for="{{ f.dom_id }}">{{ f.label }}{% if !f.required %} <span class="hint">(optional)</span>{% endif %}</label>
+      {% if f.widget == "textarea" %}
+      <textarea id="{{ f.dom_id }}" name="{{ f.key }}" rows="4" {% if f.native_required %}required{% endif %}
+                aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error" {% if f.error.is_some() %}aria-invalid="true"{% endif %}>{{ f.value }}</textarea>
+      {% else if f.widget == "select" %}
+      <select id="{{ f.dom_id }}" name="{{ f.key }}" {% if f.native_required %}required{% endif %}
+              aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error" {% if f.error.is_some() %}aria-invalid="true"{% endif %}>
+        <option value="">-- choose --</option>
+        {% for o in f.options %}
+        <option value="{{ o.value }}" {% if f.value == o.value %}selected{% endif %}>{{ o.label }}</option>
+        {% endfor %}
+      </select>
+      {% else if f.widget == "file" %}
+      {% if !f.existing_upload_id.is_empty() %}
+      <p class="hint" style="margin:0">Attached: {{ f.existing_upload_name }}. Choose another file only to replace it.</p>
+      <input type="hidden" name="{{ f.key }}__upload_id" value="{{ f.existing_upload_id }}">
+      <input type="hidden" name="{{ f.key }}__upload_name" value="{{ f.existing_upload_name }}">
+      {% endif %}
+      <input type="file" id="{{ f.dom_id }}" name="{{ f.key }}" accept="{{ f.accept }}"
+             {% if f.native_required && f.existing_upload_id.is_empty() %}required{% endif %}
+             aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error" {% if f.error.is_some() %}aria-invalid="true"{% endif %}>
+      {% else %}
+      <input type="{% if f.widget == "date" %}date{% else if f.widget == "number" %}number{% else %}text{% endif %}"
+             {% if f.widget == "number" %}step="any"{% endif %}
+             id="{{ f.dom_id }}" name="{{ f.key }}" value="{{ f.value }}" {% if f.native_required %}required{% endif %}
+             aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error" {% if f.error.is_some() %}aria-invalid="true"{% endif %}>
+      {% endif %}
+      {% endif %}
+      <div class="hint" id="{{ f.dom_id }}-hint">
+        {% if !f.show_if_hint.is_empty() %}<p class="show-if-hint">{{ f.show_if_hint }}</p>{% endif %}
+        {% if f.widget == "file" %}<p>{{ f.file_hint }}</p>{% endif %}
+        {% if let Some(help) = f.help_html %}{{ help|safe }}{% endif %}
+      </div>
+      <p class="field-error" id="{{ f.dom_id }}-error">{% if let Some(err) = f.error %}{{ err }}{% endif %}</p>
+    </div>
+    {% endfor %}
+    <button type="submit" class="primary">Continue</button>
   </form>
 </div>
+<script src="/static/intake_form.js" defer></script>
 {% else if instance.status.as_str() == "awaiting_approval" %}
 <p class="card">This request is waiting on an approver's decision.</p>
 {% endif %}
@@ -64,12 +112,13 @@
 </div>
 {% endif %}
 
-{% if !answers.is_empty() %}
+{% if !answers.is_empty() || self_help_note.is_some() %}
 <h2>Submitted answers</h2>
+{% if let Some(note) = self_help_note %}<p class="hint">{{ note }}</p>{% endif %}
 <table>
   <tbody>
-    {% for (key, value) in answers %}
-    <tr><th>{{ key }}</th><td>{{ value }}</td></tr>
+    {% for row in answers %}
+    <tr><th scope="row">{{ row.label }}</th><td>{% if let Some(url) = row.file_url %}<a href="{{ url }}">{{ row.value }}</a>{% else %}{{ row.value }}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>

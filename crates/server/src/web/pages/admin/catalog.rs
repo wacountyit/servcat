@@ -8,7 +8,7 @@ use axum::{
 use serde::Deserialize;
 use servcat_db::repositories::{catalog, workflow_definitions};
 use servcat_model::{
-    CatalogItemDetails, NewServiceCatalogItem, ServiceCatalogItem, TargetUnit,
+    CatalogItemDetails, NewServiceCatalogItem, ServiceCatalogItem, ServiceKind, TargetUnit,
     UpdateServiceCatalogItem, WorkflowDefinition,
 };
 use uuid::Uuid;
@@ -98,6 +98,9 @@ struct CatalogItemForm {
     workflow_definition_id: Option<Uuid>,
     #[serde(default)]
     is_active: bool,
+    /// Only on the edit form; a new item starts as a plain `request`.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 fn lines_to_vec(text: &str) -> Vec<String> {
@@ -248,7 +251,15 @@ struct CatalogEditTemplate {
     admin_section: &'static str,
     item: ServiceCatalogItem,
     details: CatalogItemDetails,
+    kinds: Vec<(&'static str, &'static str)>,
     error: Option<String>,
+}
+
+fn kind_options() -> Vec<(&'static str, &'static str)> {
+    ServiceKind::ALL
+        .iter()
+        .map(|k| (k.as_str(), k.label()))
+        .collect()
 }
 
 async fn edit_form(
@@ -267,6 +278,7 @@ async fn edit_form(
         admin_section: "catalog",
         item,
         details,
+        kinds: kind_options(),
         error: None,
     }))
 }
@@ -283,6 +295,18 @@ async fn edit(
         Ok(t) => t,
         Err(err) => return edit_form_error(&state, &user, id, &form, &err).await,
     };
+    let kind = match form
+        .kind
+        .as_deref()
+        .map(str::parse::<ServiceKind>)
+        .transpose()
+    {
+        Ok(kind) => kind,
+        Err(err) => return edit_form_error(&state, &user, id, &form, &err).await,
+    };
+    let before = catalog::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
 
     // Every field below is a full resubmission of the edit form (not a
     // partial patch), so it's always `Some(...)` -- including on an empty
@@ -305,17 +329,20 @@ async fn edit(
             target_value,
             target_unit,
             category: Some(form.category.clone()),
-            kind: None,
+            kind,
             icon: Some(form.icon.clone()),
             sort_order: None,
             is_active: Some(form.is_active),
         },
     )
     .await?;
-    if updated.is_none() {
+    let Some(updated) = updated else {
         return Err(WebError(ApiError::NotFound(
             "catalog item not found".into(),
         )));
+    };
+    if updated.kind != before.kind {
+        crate::self_help::record_kind_change(&state.pool, user.id, &before, &updated).await?;
     }
     Ok(Redirect::to("/admin/catalog").into_response())
 }
@@ -347,6 +374,7 @@ async fn edit_form_error(
         admin_section: "catalog",
         item,
         details,
+        kinds: kind_options(),
         error: Some(error.to_string()),
     }))
 }

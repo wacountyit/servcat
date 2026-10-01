@@ -21,12 +21,16 @@
 
   var STEP_KIND_LABELS = {
     question: 'Question',
+    group: 'Field group',
     branch: 'Branch',
     wait_for_approval: 'Wait for approval',
     submit_ticket: 'Submit ticket',
     end: 'End',
   };
-  var INPUT_TYPES = ['text', 'text_area', 'number', 'boolean', 'select', 'multi_select', 'date'];
+  var INPUT_TYPES = [
+    'text', 'text_area', 'number', 'date', 'yes_no', 'boolean', 'checkbox',
+    'select', 'radio', 'multi_select', 'checkbox_group', 'file',
+  ];
   var SIMPLE_CONDITION_OPS = ['equals', 'not_equals', 'exists', 'in'];
   var ROLES = ['requester', 'approver', 'agent', 'admin'];
   var END_OUTCOMES = ['completed', 'rejected', 'cancelled'];
@@ -136,6 +140,9 @@
       required: true,
       options: [],
       next: '',
+      // group: its fields are edited as JSON (an array of FormField
+      // objects -- see crates/model/src/workflow.rs), not visually.
+      fields_json: '[]',
       // branch
       condition_op: 'equals',
       condition_field_key: '',
@@ -170,6 +177,7 @@
   function outgoingEdges(step) {
     switch (step.kind) {
       case 'question':
+      case 'group':
         return [{ field: 'next', to: step.next, label: null }];
       case 'branch':
         return [
@@ -201,9 +209,15 @@
   }
 
   function collectFieldKeys() {
-    var keys = steps.filter(function (s) {
-      return s.kind === 'question' && s.field_key;
-    }).map(function (s) { return s.field_key; });
+    var keys = [];
+    steps.forEach(function (s) {
+      if (s.kind === 'question' && s.field_key) keys.push(s.field_key);
+      if (s.kind === 'group') {
+        (parseGroupFields(s) || []).forEach(function (f) {
+          if (f && f.field_key) keys.push(f.field_key);
+        });
+      }
+    });
     return keys.filter(function (v, i, arr) { return arr.indexOf(v) === i; });
   }
 
@@ -226,10 +240,15 @@
           input_type: step.input_type,
           required: !!step.required,
           options: isChoiceInput(step.input_type) ? step.options.map(function (o) {
-            return { value: o.value, label: o.label };
+            var option = { value: o.value, label: o.label };
+            if (o.help_text) option.help_text = o.help_text;
+            return option;
           }) : [],
           next: step.next,
         };
+        break;
+      case 'group':
+        out.kind = { type: 'group', fields: parseGroupFields(step) || [], next: step.next };
         break;
       case 'branch':
         out.kind = {
@@ -262,7 +281,18 @@
   }
 
   function isChoiceInput(inputType) {
-    return inputType === 'select' || inputType === 'multi_select';
+    return ['select', 'radio', 'multi_select', 'checkbox_group'].indexOf(inputType) !== -1;
+  }
+
+  // The group's fields as an array, or null if its JSON doesn't parse into
+  // one (reported by validate(), so the hand-edited text is never lost).
+  function parseGroupFields(step) {
+    try {
+      var parsed = JSON.parse(step.fields_json || '[]');
+      return Array.isArray(parsed) ? parsed : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   function coerceValue(raw, type) {
@@ -326,8 +356,12 @@
           step.input_type = k.input_type || 'text';
           step.required = !!k.required;
           step.options = (k.options || []).map(function (o) {
-            return { value: o.value || '', label: o.label || '' };
+            return { value: o.value || '', label: o.label || '', help_text: o.help_text || '' };
           });
+          step.next = k.next || '';
+          break;
+        case 'group':
+          step.fields_json = JSON.stringify(k.fields || [], null, 2);
           step.next = k.next || '';
           break;
         case 'branch':
@@ -500,6 +534,8 @@
     switch (step.kind) {
       case 'question':
         return buildQuestionBody(step);
+      case 'group':
+        return buildGroupBody(step);
       case 'branch':
         return buildBranchBody(step);
       case 'wait_for_approval':
@@ -528,6 +564,16 @@
     }
     html += buildRefSelect(step, 'next', 'Next step');
     return html;
+  }
+
+  function buildGroupBody(step) {
+    return (
+      '<label class="wf-form-group">Fields (JSON array; each is ' +
+      '{"field_key", "label", "input_type", "required", "options", "help_text", "show_if", "file", "queue"})' +
+      '<textarea data-field="fields_json" rows="8" spellcheck="false">' + escapeHtml(step.fields_json) +
+      '</textarea></label>' +
+      buildRefSelect(step, 'next', 'Next step')
+    );
   }
 
   function buildOptionsEditor(step) {
@@ -808,6 +854,16 @@
         }
       });
 
+      if (s.kind === 'group') {
+        var fields = parseGroupFields(s);
+        if (!fields) {
+          errors.push('Field group "' + s.id + '" needs a valid JSON array of fields.');
+        } else if (!fields.length) {
+          errors.push('Field group "' + s.id + '" needs at least one field.');
+        } else if (fields.some(function (f) { return !f || !f.field_key || !f.label || !f.input_type; })) {
+          errors.push('Every field in group "' + s.id + '" needs a field_key, label, and input_type.');
+        }
+      }
       if (s.kind === 'question' && !s.field_key) {
         errors.push('Question step "' + s.id + '" needs a field key.');
       }

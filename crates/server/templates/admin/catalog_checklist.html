@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Self-help: {{ item.name }} - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Self-help checklist: {{ item.name }}</h1>
+{% include "admin/_subnav.html" %}
+<p class="hint"><a href="/admin/catalog">&larr; Back to catalog</a> &middot; <a href="/admin/catalog/{{ item.id }}/edit">Edit item details</a> &middot; <a href="/catalog/{{ item.id }}">View as a requester</a></p>
+
+{% if let Some(err) = error %}
+<p class="alert alert-error" role="alert">{{ err }}</p>
+{% endif %}
+
+<section class="card" id="kind" aria-labelledby="kind-heading">
+  <h2 id="kind-heading" style="margin-top:0">Service kind</h2>
+  <form method="post" action="/admin/catalog/{{ item.id }}/checklist/kind" class="row-form">
+    <label class="visually-hidden" for="kind-select">Service kind</label>
+    <select id="kind-select" name="kind">
+      {% for k in kinds %}
+      <option value="{{ k.value }}" {% if k.selected %}selected{% endif %}>{{ k.label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="secondary">Save kind</button>
+  </form>
+  <p class="hint">
+    <strong>Troubleshooting</strong> items can't be requested until the requester checks every
+    required step below (or picks a bypass option). <strong>Urgent</strong> items are never gated.
+    {% if gating %}This checklist is currently gating requests.{% else %}This checklist is not currently gating requests{% if item.kind.as_str() != "troubleshooting" %} (the item isn't a troubleshooting item){% else if !checklist.checklist.active %} (it's turned off){% else %} (it has no steps or bypass options yet){% endif %}.{% endif %}
+  </p>
+</section>
+
+<section class="card" id="report" aria-labelledby="report-heading">
+  <h2 id="report-heading" style="margin-top:0">Deflection report (last {{ report_days }} days)</h2>
+  <div class="stat-row">
+    <div class="stat"><strong>{{ report.viewers }}</strong>viewed the steps</div>
+    <div class="stat"><strong>{{ report.completions }}</strong>checked every step</div>
+    <div class="stat"><strong>{{ report.submissions }}</strong>submitted a request</div>
+    <div class="stat"><strong>{{ report.bypasses }}</strong>used a bypass</div>
+    <div class="stat"><strong>{{ deflection_percent }}</strong>deflection rate</div>
+  </div>
+  <p class="hint">
+    Counts are distinct people. Deflection rate is the share of people who viewed the steps but
+    didn't go on to submit a request. Show:
+    <a href="?days=30#report">30 days</a> &middot; <a href="?days=90#report">90 days</a> &middot; <a href="?days=365#report">1 year</a>
+  </p>
+</section>
+
+<section class="card" id="settings" aria-labelledby="settings-heading">
+  <h2 id="settings-heading" style="margin-top:0">Checklist settings</h2>
+  <form method="post" action="/admin/catalog/{{ item.id }}/checklist/settings" class="stacked-form">
+    <label>Intro line (leave blank for the default)
+      <input type="text" name="intro_text" value="{% if let Some(intro) = checklist.checklist.intro_text %}{{ intro }}{% endif %}"
+             placeholder="Most of these issues are resolved by the steps below. Please try each one.">
+    </label>
+    <label class="wf-form-row"><input type="checkbox" name="active" value="true" {% if checklist.checklist.active %}checked{% endif %}> Checklist turned on</label>
+    <div><button type="submit" class="secondary">Save settings</button></div>
+  </form>
+  <p class="hint">Checklist version {{ checklist.checklist.version }}. Any change to the steps below bumps the version, and requesters who loaded the old list have to review it again.</p>
+</section>
+
+<section id="items" aria-labelledby="items-heading">
+  <h2 id="items-heading">Steps</h2>
+  {% if items.is_empty() %}<p class="hint">No steps yet.</p>{% endif %}
+  {% for entry in items %}
+  <div class="card checklist-admin-item">
+    <div class="row-form" style="flex-direction:column">
+      <form method="post" action="/admin/catalog/{{ item.id }}/checklist/items/{{ entry.id }}/move" class="inline-form">
+        <input type="hidden" name="direction" value="up">
+        <button type="submit" class="secondary" {% if entry.is_first %}disabled{% endif %} aria-label="Move &quot;{{ entry.label }}&quot; up">&uarr;</button>
+      </form>
+      <form method="post" action="/admin/catalog/{{ item.id }}/checklist/items/{{ entry.id }}/move" class="inline-form">
+        <input type="hidden" name="direction" value="down">
+        <button type="submit" class="secondary" {% if entry.is_last %}disabled{% endif %} aria-label="Move &quot;{{ entry.label }}&quot; down">&darr;</button>
+      </form>
+    </div>
+    <div>
+      <form method="post" action="/admin/catalog/{{ item.id }}/checklist/items/{{ entry.id }}" class="stacked-form">
+        <label>Step <input type="text" name="label" value="{{ entry.label }}" required></label>
+        <label>"How?" help (Markdown: **bold**, `code`, - lists, [links](https://...))
+          <textarea name="help_text" rows="3">{{ entry.help_text }}</textarea>
+        </label>
+        {% if let Some(preview) = entry.help_preview %}
+        <details><summary class="hint">Preview help</summary><div class="self-help-how-body">{{ preview|safe }}</div></details>
+        {% endif %}
+        <label class="wf-form-row"><input type="checkbox" name="required" value="true" {% if entry.required %}checked{% endif %}> Required</label>
+        <div class="row-form">
+          <button type="submit" class="secondary">Save step</button>
+          <button type="submit" class="danger" formaction="/admin/catalog/{{ item.id }}/checklist/items/{{ entry.id }}/delete">Delete</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+
+  <div class="card">
+    <h3 style="margin-top:0">Add a step</h3>
+    <form method="post" action="/admin/catalog/{{ item.id }}/checklist/items" class="stacked-form">
+      <label>Step <input type="text" name="label" required placeholder="e.g. Restart your computer (a full restart, not sleep)"></label>
+      <label>"How?" help (optional, Markdown) <textarea name="help_text" rows="3"></textarea></label>
+      <label class="wf-form-row"><input type="checkbox" name="required" value="true" checked> Required</label>
+      <div><button type="submit" class="primary">Add step</button></div>
+    </form>
+  </div>
+</section>
+
+<section id="bypasses" aria-labelledby="bypasses-heading">
+  <h2 id="bypasses-heading">Bypass options</h2>
+  <p class="hint">Shown under "None of these apply to me". Picking one skips the steps; the reason is included in the ticket.</p>
+  {% if !checklist.bypasses.is_empty() %}
+  <table>
+    <thead><tr><th>Label</th><th>Reason code</th><th></th></tr></thead>
+    <tbody>
+      {% for bypass in checklist.bypasses %}
+      <tr>
+        <td>{{ bypass.label }}</td>
+        <td><code>{{ bypass.reason_code }}</code></td>
+        <td>
+          <form method="post" action="/admin/catalog/{{ item.id }}/checklist/bypasses/{{ bypass.id }}/delete" class="inline-form">
+            <button type="submit" class="danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <div class="card" style="margin-top:14px">
+    <form method="post" action="/admin/catalog/{{ item.id }}/checklist/bypasses" class="row-form">
+      <label>Label <input type="text" name="label" required placeholder="I lost my phone"></label>
+      <label>Reason code <input type="text" name="reason_code" required pattern="[a-z0-9_\-]{1,64}" placeholder="lost_device"></label>
+      <button type="submit" class="primary">Add bypass</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

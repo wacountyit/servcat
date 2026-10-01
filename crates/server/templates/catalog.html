@@ -48,6 +48,7 @@
       <div class="catalog-card-badges">
         {% if let Some(target) = card.item.target_display() %}<span class="badge">Typical turnaround: {{ target }}</span>{% endif %}
         {% if let Some(approval) = card.item.approval_label %}<span class="badge">{{ approval }}</span>{% endif %}
+        {% if card.item.kind.as_str() == "urgent" %}<span class="badge badge-urgent">Urgent</span>{% else if card.item.kind.as_str() == "troubleshooting" %}<span class="badge badge-self-help">Self-help first</span>{% endif %}
       </div>
       <span class="catalog-card-cta">Request &rarr;</span>
     </a>

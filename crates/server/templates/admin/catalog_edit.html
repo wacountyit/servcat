@@ -51,6 +51,14 @@
     <label>What's not included / when not to use this (one per line) <textarea name="not_included" rows="3">{{ details.not_included|join("\n") }}</textarea></label>
     <label>What you'll need to provide (one per line) <textarea name="needed" rows="3">{{ details.needed|join("\n") }}</textarea></label>
     <label>Search keywords/aliases (one per line) <textarea name="keywords" rows="2">{{ details.keywords|join("\n") }}</textarea></label>
+    <label>Kind
+      <select name="kind">
+        {% for k in kinds %}
+        <option value="{{ k.0 }}" {% if k.0 == item.kind.as_str() %}selected{% endif %}>{{ k.1 }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="hint">Troubleshooting items are gated by a <a href="/admin/catalog/{{ item.id }}/checklist">self-help checklist</a>; urgent items are never gated.</p>
     <label class="wf-form-row"><input type="checkbox" name="is_active" value="true" {% if item.is_active %}checked{% endif %}> Published (visible to requesters)</label>
     <div class="row-form">
       <button type="submit" class="primary">Save changes</button>

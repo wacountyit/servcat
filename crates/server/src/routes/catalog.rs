@@ -4,10 +4,10 @@ use axum::{
     routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
-use servcat_db::repositories::{audit, catalog, checklists};
+use servcat_db::repositories::{catalog, checklists};
 use servcat_model::{
-    ChecklistReport, ChecklistWithItems, NewAuditLogEntry, NewServiceCatalogItem, ReplaceChecklist,
-    Role, ServiceCatalogItem, UpdateServiceCatalogItem,
+    ChecklistReport, ChecklistWithItems, NewServiceCatalogItem, ReplaceChecklist, Role,
+    ServiceCatalogItem, UpdateServiceCatalogItem,
 };
 use uuid::Uuid;
 
@@ -69,7 +69,7 @@ async fn update(
         .await?
         .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
     if updated.kind != before.kind {
-        record_kind_change(&state, auth_user.0.id, &before, &updated).await?;
+        self_help::record_kind_change(&state.pool, auth_user.0.id, &before, &updated).await?;
     }
     Ok(Json(updated))
 }
@@ -81,28 +81,6 @@ async fn deactivate(
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
     catalog::deactivate(&state.pool, id).await?;
-    Ok(())
-}
-
-/// A change of `kind` turns the self-help gate on or off for everyone, so
-/// it's audited the same way checklist edits are.
-pub async fn record_kind_change(
-    state: &AppState,
-    actor: Uuid,
-    before: &ServiceCatalogItem,
-    after: &ServiceCatalogItem,
-) -> Result<(), ApiError> {
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor),
-            action: "catalog.kind.update".into(),
-            entity_type: "service_catalog_item".into(),
-            entity_id: Some(after.id.to_string()),
-            metadata_json: Some(serde_json::json!({ "from": before.kind, "to": after.kind })),
-        },
-    )
-    .await?;
     Ok(())
 }
 
@@ -199,8 +177,8 @@ async fn replace_checklist(
     let updated = checklists::get_for_service(&state.pool, id)
         .await?
         .ok_or(ApiError::Internal)?;
-    record_checklist_change(
-        &state,
+    self_help::record_checklist_change(
+        &state.pool,
         auth_user.0.id,
         id,
         "catalog.checklist.replace",
@@ -208,32 +186,6 @@ async fn replace_checklist(
     )
     .await?;
     Ok(Json(updated))
-}
-
-pub async fn record_checklist_change(
-    state: &AppState,
-    actor: Uuid,
-    service_id: Uuid,
-    action: &str,
-    checklist: &ChecklistWithItems,
-) -> Result<(), ApiError> {
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor),
-            action: action.into(),
-            entity_type: "service_catalog_item".into(),
-            entity_id: Some(service_id.to_string()),
-            metadata_json: Some(serde_json::json!({
-                "checklist_version": checklist.checklist.version,
-                "items": checklist.items.len(),
-                "bypasses": checklist.bypasses.len(),
-                "active": checklist.checklist.active,
-            })),
-        },
-    )
-    .await?;
-    Ok(())
 }
 
 #[derive(Deserialize)]

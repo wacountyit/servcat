@@ -4,6 +4,7 @@
 //! same JWT/refresh-token machinery the JSON API uses -- see `session`.
 
 mod layout;
+mod markdown;
 mod pages;
 mod render;
 mod session;
@@ -20,6 +21,9 @@ use crate::state::AppState;
 
 const STYLE_CSS: &str = include_str!("../../static/style.css");
 const WORKFLOW_BUILDER_JS: &str = include_str!("../../static/workflow_builder.js");
+const CATALOG_SEARCH_JS: &str = include_str!("../../static/catalog_search.js");
+const SELF_HELP_JS: &str = include_str!("../../static/self_help.js");
+const INTAKE_FORM_JS: &str = include_str!("../../static/intake_form.js");
 
 pub fn routes(state: AppState) -> Router<AppState> {
     let protected = Router::new()
@@ -36,6 +40,12 @@ pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/static/style.css", get(style_css))
         .route("/static/workflow_builder.js", get(workflow_builder_js))
+        .route(
+            "/static/catalog_search.js",
+            get(|| javascript(CATALOG_SEARCH_JS)),
+        )
+        .route("/static/self_help.js", get(|| javascript(SELF_HELP_JS)))
+        .route("/static/intake_form.js", get(|| javascript(INTAKE_FORM_JS)))
         .merge(pages::auth::routes())
         .merge(protected)
 }
@@ -49,9 +59,13 @@ async fn style_css() -> Response {
 }
 
 async fn workflow_builder_js() -> Response {
+    javascript(WORKFLOW_BUILDER_JS).await
+}
+
+async fn javascript(source: &'static str) -> Response {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        WORKFLOW_BUILDER_JS,
+        source,
     )
         .into_response()
 }

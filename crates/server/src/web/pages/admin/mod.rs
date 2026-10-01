@@ -1,5 +1,6 @@
 mod audit_log;
 mod catalog;
+mod checklists;
 mod departments;
 mod settings;
 mod users;
@@ -17,6 +18,7 @@ pub fn routes() -> Router<AppState> {
         .merge(settings::routes())
         .merge(workflows::routes())
         .merge(catalog::routes())
+        .merge(checklists::routes())
         .merge(audit_log::routes())
 }
 

@@ -17,3 +17,4 @@ mod harness;
 mod self_help_gate;
 mod structured_forms;
 mod ticket_payloads;
+mod web_flows;
