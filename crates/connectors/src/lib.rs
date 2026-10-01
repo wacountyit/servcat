@@ -1,14 +1,18 @@
 pub mod field_mapping;
+pub mod freshservice;
 pub mod glpi;
 pub mod jira;
+pub mod ticket_body;
 pub mod webhook;
 
 use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 
 pub use field_mapping::{TemplateContext, render as render_field_mapping};
+pub use freshservice::FreshserviceConnector;
 pub use glpi::GlpiConnector;
 pub use jira::JiraConnector;
+pub use ticket_body::TicketSection;
 pub use webhook::WebhookConnector;
 
 #[derive(Debug, thiserror::Error)]

@@ -4,10 +4,15 @@ mod config;
 mod connector_registry;
 mod error;
 mod expiry_handler;
+mod intake_files;
+#[cfg(test)]
+mod integration_tests;
 mod orchestrator;
 mod routes;
+mod self_help;
 mod sso;
 mod state;
+mod ticket_text;
 mod timezone;
 mod uploads;
 mod web;

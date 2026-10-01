@@ -5,21 +5,26 @@
 
 use serde_json::{Map, Value as JsonValue};
 use servcat_approvals::ApprovalNotifier;
-use servcat_connectors::{TemplateContext, render_field_mapping};
+use servcat_connectors::{
+    TemplateContext, field_mapping::references_ticket_text, render_field_mapping, ticket_body,
+};
 use servcat_db::{
     Pool,
     repositories::{
-        catalog, instances, intake_uploads, tickets as tickets_repo, users, workflow_definitions,
+        catalog, checklists, instances, intake_uploads, tickets as tickets_repo, users,
+        workflow_definitions,
     },
 };
 use servcat_model::{
-    ApprovalDecision, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus, StepKind, User,
-    WorkflowDefinition, WorkflowInstance,
+    ApprovalDecision, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus,
+    SelfHelpAttestation, SelfHelpRecord, StepKind, User, WorkflowDefinition, WorkflowInstance,
 };
 use servcat_workflow_engine::{self as engine, Outcome};
 use uuid::Uuid;
 
-use crate::{connector_registry::ConnectorRegistry, error::ApiError};
+use crate::{
+    connector_registry::ConnectorRegistry, error::ApiError, self_help, state::AppState, ticket_text,
+};
 
 /// The handles every orchestration step needs. Bundled so call signatures
 /// stay readable as the number of collaborators grows.
@@ -27,16 +32,34 @@ pub struct Deps<'a> {
     pub pool: &'a Pool,
     pub notifier: &'a dyn ApprovalNotifier,
     pub connectors: &'a ConnectorRegistry,
+    /// For absolute links in ticket bodies (e.g. to an attached file);
+    /// relative paths are used when unset.
+    pub app_base_url: Option<&'a str>,
+}
+
+impl<'a> Deps<'a> {
+    pub fn from_state(state: &'a AppState) -> Self {
+        Self {
+            pool: &state.pool,
+            notifier: state.notifier.as_ref(),
+            connectors: &state.connectors,
+            app_base_url: state.config.app_base_url.as_deref(),
+        }
+    }
 }
 
 fn answers_map(value: &JsonValue) -> Map<String, JsonValue> {
     value.as_object().cloned().unwrap_or_default()
 }
 
+/// Starts a request for `catalog_item_id`. For a gated `troubleshooting`
+/// item, `self_help` must get past `self_help::evaluate` (or this fails
+/// with 422 before anything is created); it's ignored for every other item.
 pub async fn start_instance(
     deps: &Deps<'_>,
     catalog_item_id: Uuid,
     requester: &User,
+    self_help: Option<&SelfHelpAttestation>,
 ) -> Result<WorkflowInstance, ApiError> {
     let item = catalog::get_by_id(deps.pool, catalog_item_id)
         .await?
@@ -47,20 +70,41 @@ pub async fn start_instance(
         ));
     }
 
+    let checklist = checklists::get_for_service(deps.pool, item.id).await?;
+    let gate = match self_help::gating_checklist(&item, checklist.as_ref()) {
+        Some(checklist) => Some((checklist, self_help::evaluate(checklist, self_help)?)),
+        None => None,
+    };
+
     let definition = workflow_definitions::get_by_id(deps.pool, item.workflow_definition_id)
         .await?
         .ok_or(ApiError::Internal)?;
 
     let (step_id, outcome) = engine::start(&definition.graph)?;
+    let self_help_json = gate
+        .as_ref()
+        .map(|(_, (record, _))| serde_json::to_value(record).expect("SelfHelpRecord serializes"));
     let instance = instances::create(
         deps.pool,
         definition.id,
         item.id,
         requester.id,
         &step_id,
-        None,
+        self_help_json.as_ref(),
     )
     .await?;
+
+    if let Some((checklist, (record, event))) = &gate {
+        checklists::record_event(
+            deps.pool,
+            item.id,
+            requester.id,
+            record.checklist_version,
+            *event,
+        )
+        .await?;
+        checklists::delete_draft(deps.pool, requester.id, checklist.checklist.id).await?;
+    }
 
     apply_outcome(
         deps,
@@ -419,17 +463,41 @@ async fn dispatch_ticket(
         .await?
         .ok_or(ApiError::Internal)?;
 
+    let self_help: Option<SelfHelpRecord> = instance
+        .self_help_json
+        .as_ref()
+        .and_then(|json| serde_json::from_value(json.clone()).ok());
+    let base_url = deps.app_base_url.unwrap_or("").trim_end_matches('/');
+    let text = ticket_text::build(&definition.graph, answers, self_help.as_ref(), |file| {
+        Some(format!(
+            "{base_url}/requests/{instance_id}/files/{}",
+            file.upload_id
+        ))
+    });
+
     let context = TemplateContext::new(
         &JsonValue::Object(answers.clone()),
         &requester.email,
         &requester.display_name,
         &instance_id.to_string(),
         &item.name,
-    );
-    let payload = render_field_mapping(mapping, &context).map_err(|err| {
+    )
+    .with_ticket_text(&text.answers_text, &text.self_help_text, &text.body);
+    let mut payload = render_field_mapping(mapping, &context).map_err(|err| {
         tracing::error!(error = %err, workflow_definition_id = %definition.id, "field mapping render failed");
         ApiError::Internal
     })?;
+    // A mapping that already places the labelled text itself (via
+    // `{{ ticket_body }}` etc.) is left exactly as rendered.
+    let body_template = mapping.0.get(ticket_body::body_field(target_system));
+    if !body_template.is_some_and(|t| references_ticket_text(t)) {
+        ticket_body::append_to_payload(
+            target_system,
+            &mut payload,
+            &text.sections,
+            text.structured,
+        );
+    }
 
     let ticket = tickets_repo::create(deps.pool, instance_id, target_system, &payload).await?;
 

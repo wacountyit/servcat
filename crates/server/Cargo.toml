@@ -42,3 +42,6 @@ hex = "0.4"
 sqlx.workspace = true
 async-trait.workspace = true
 time = "0.3"
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

@@ -13,7 +13,10 @@ pub enum RenderError {
 }
 
 /// Values a field-mapping template may reference: `{{ answers.room_number }}`,
-/// `{{ requester.email }}`, `{{ instance.id }}`, etc.
+/// `{{ requester.email }}`, `{{ instance.id }}`, etc., plus (once
+/// `with_ticket_text` is called) `{{ answers_text }}`, `{{ self_help_text }}`
+/// and `{{ ticket_body }}`, the same labelled text `ticket_body` appends to
+/// the body field automatically.
 pub struct TemplateContext {
     inner: Context,
 }
@@ -38,6 +41,27 @@ impl TemplateContext {
         );
         Self { inner }
     }
+
+    pub fn with_ticket_text(
+        mut self,
+        answers_text: &str,
+        self_help_text: &str,
+        ticket_body: &str,
+    ) -> Self {
+        self.inner.insert("answers_text", answers_text);
+        self.inner.insert("self_help_text", self_help_text);
+        self.inner.insert("ticket_body", ticket_body);
+        self
+    }
+}
+
+/// Template variables that mean a mapping already places the labelled
+/// ticket text itself, in which case it isn't appended a second time.
+pub const TICKET_TEXT_VARIABLES: &[&str] = &["ticket_body", "answers_text", "self_help_text"];
+
+/// Whether `template` references any of `TICKET_TEXT_VARIABLES`.
+pub fn references_ticket_text(template: &str) -> bool {
+    TICKET_TEXT_VARIABLES.iter().any(|v| template.contains(v))
 }
 
 /// Renders each `target_field -> template` pair in `mapping` against
@@ -105,5 +129,18 @@ mod tests {
         assert_eq!(rendered["summary"], "New request: New Laptop");
         assert_eq!(rendered["project"]["key"], "ITHD");
         assert_eq!(rendered["issuetype"]["name"], "Task");
+    }
+
+    #[test]
+    fn ticket_text_variables_are_available_to_templates() {
+        let mut fields = HashMap::new();
+        fields.insert("description".to_string(), "{{ ticket_body }}".to_string());
+        let mapping = FieldMapping(fields);
+        let ctx = TemplateContext::new(&serde_json::json!({}), "a@b.com", "A", "i", "Item")
+            .with_ticket_text("Name: A", "", "Request details\n- Name: A");
+        let rendered = render(&mapping, &ctx).unwrap();
+        assert_eq!(rendered["description"], "Request details\n- Name: A");
+        assert!(references_ticket_text("{{ ticket_body }}"));
+        assert!(!references_ticket_text("{{ answers.name }}"));
     }
 }

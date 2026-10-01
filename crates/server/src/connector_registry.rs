@@ -1,6 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use servcat_connectors::{GlpiConnector, JiraConnector, TicketConnector, WebhookConnector};
+use servcat_connectors::{
+    FreshserviceConnector, GlpiConnector, JiraConnector, TicketConnector, WebhookConnector,
+};
 use servcat_model::TargetSystem;
 
 use crate::config::ConnectorsConfig;
@@ -57,10 +59,23 @@ impl ConnectorRegistry {
             );
         }
 
+        if let (Some(base_url), Some(api_key)) =
+            (&config.freshservice_base_url, &config.freshservice_api_key)
+        {
+            connectors.insert(
+                TargetSystem::Freshservice,
+                Arc::new(FreshserviceConnector::new(
+                    base_url.clone(),
+                    api_key.clone(),
+                )),
+            );
+        }
+
         for target in [
             TargetSystem::Webhook,
             TargetSystem::Jira,
             TargetSystem::Glpi,
+            TargetSystem::Freshservice,
         ] {
             if !connectors.contains_key(&target) {
                 tracing::info!(?target, "no connector configured for target system");

@@ -74,6 +74,8 @@ pub struct ConnectorsConfig {
     pub glpi_base_url: Option<String>,
     pub glpi_app_token: Option<String>,
     pub glpi_user_token: Option<String>,
+    pub freshservice_base_url: Option<String>,
+    pub freshservice_api_key: Option<String>,
 }
 
 fn env_var(key: &str) -> Option<String> {
@@ -212,6 +214,8 @@ impl AppConfig {
                 glpi_base_url: env_var("GLPI_BASE_URL"),
                 glpi_app_token: env_var("GLPI_APP_TOKEN"),
                 glpi_user_token: env_var("GLPI_USER_TOKEN"),
+                freshservice_base_url: env_var("FRESHSERVICE_BASE_URL"),
+                freshservice_api_key: env_var("FRESHSERVICE_API_KEY"),
             },
         })
     }

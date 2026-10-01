@@ -177,11 +177,7 @@ async fn submit_answer(
     });
     let value = coerce_answer(input_type, &form.value);
 
-    let deps = orchestrator::Deps {
-        pool: &state.pool,
-        notifier: state.notifier.as_ref(),
-        connectors: &state.connectors,
-    };
+    let deps = orchestrator::Deps::from_state(&state);
     orchestrator::submit_answer(&deps, id, &user, &form.field_key, value).await?;
 
     Ok(Redirect::to(&format!("/requests/{id}")).into_response())

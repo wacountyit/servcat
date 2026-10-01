@@ -1,5 +1,6 @@
 //! Public static file serving for uploaded org/department seals
-//! (`crate::uploads` writes them, this serves them back). Hand-rolled
+//! (`crate::uploads` writes them, this serves them back). Never serves
+//! `intake/` (requester attachments; see `crate::intake_files`). Hand-rolled
 //! rather than `tower_http::services::ServeDir` -- deliberately minimal
 //! since this only ever serves the small, fixed set of image files this
 //! server itself wrote under `uploads_dir`.
@@ -17,6 +18,11 @@ pub async fn serve(Path(path): Path<String>, State(state): State<AppState>) -> R
         .split('/')
         .any(|segment| segment == ".." || segment.is_empty())
     {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    // Requester attachments share UPLOADS_DIR but are personal data,
+    // served only through the authenticated routes in `intake_files`.
+    if path.split('/').next() == Some(crate::intake_files::INTAKE_SUBDIR) {
         return StatusCode::NOT_FOUND.into_response();
     }
 

@@ -96,11 +96,7 @@ async fn decide(
 
     let approval = servcat_approvals::decide(&state.pool, id, user.id, decision, comment).await?;
 
-    let deps = orchestrator::Deps {
-        pool: &state.pool,
-        notifier: state.notifier.as_ref(),
-        connectors: &state.connectors,
-    };
+    let deps = orchestrator::Deps::from_state(&state);
     orchestrator::resume_after_approval(
         &deps,
         approval.workflow_instance_id,

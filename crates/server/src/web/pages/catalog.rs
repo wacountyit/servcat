@@ -193,11 +193,7 @@ async fn start_request(
     WebUser(user): WebUser,
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
-    let deps = orchestrator::Deps {
-        pool: &state.pool,
-        notifier: state.notifier.as_ref(),
-        connectors: &state.connectors,
-    };
-    let instance = orchestrator::start_instance(&deps, id, &user).await?;
+    let deps = orchestrator::Deps::from_state(&state);
+    let instance = orchestrator::start_instance(&deps, id, &user, None).await?;
     Ok(Redirect::to(&format!("/requests/{}", instance.id)).into_response())
 }
