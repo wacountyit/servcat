@@ -319,6 +319,7 @@ mod tests {
                 value: v.to_string(),
                 label: v.to_uppercase(),
                 help_text: None,
+                queue: None,
             })
             .collect()
     }

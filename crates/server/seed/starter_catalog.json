@@ -6,9 +6,9 @@
     "icon": "👤",
     "summary": "Set up a new employee's user account, email, and basic system access before their start date.",
     "description": "Request this when a new employee is joining your team and needs a user account, email address, and standard access to get started. IT will create the account and coordinate with you so everything is ready on day one.",
-    "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in"],
-    "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Physical equipment like a computer or phone -- see the Workstations & Devices or Telephone & Mobile categories"],
-    "needed": ["The new employee's full legal name", "Their start date", "Their job title and department", "Their manager's name"],
+    "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in", "The desk phone, work cell phone, computer, and door or camera access you select, each listed in the ticket as its own task for the team that provides it"],
+    "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Equipment beyond the standard computer and phone -- see the Workstations & Devices or Telephone & Mobile categories"],
+    "needed": ["The new employee's full legal name and start date", "Their position title, department, and manager", "Which accounts, phones, computer, and door or camera access they need", "A photo of the employee for their ID badge"],
     "keywords": ["new hire", "onboarding", "new user", "new account", "employee setup"],
     "approval_label": "Manager approval",
     "workflow_pattern": "manager_approval_ticket",
@@ -16,13 +16,46 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "employee_name", "label": "New employee's full legal name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "start_date", "label": "Start date", "input_type": "date", "required": true, "options": []},
-      {"field_key": "job_title", "label": "Job title", "input_type": "text", "required": true, "options": []},
-      {"field_key": "department", "label": "Department", "input_type": "text", "required": true, "options": []},
-      {"field_key": "manager_name", "label": "Manager's name", "input_type": "text", "required": true, "options": []},
+      {
+        "group": "Employee info",
+        "fields": [
+          {"field_key": "employee_name", "label": "New employee's full legal name", "input_type": "text"},
+          {"field_key": "start_date", "label": "First day / start date", "input_type": "date"},
+          {"field_key": "job_title", "label": "Position title", "input_type": "text"},
+          {"field_key": "department", "label": "Department", "input_type": "text"},
+          {"field_key": "manager_name", "label": "Manager / supervisor name", "input_type": "text"},
+          {"field_key": "mirror_employee", "label": "Existing employee whose access they should mirror", "input_type": "text", "required": false, "help_text": "Their access is used as a template for this person's, so IT doesn't have to guess."}
+        ]
+      },
+      {
+        "group": "What does this person need?",
+        "fields": [
+          {"field_key": "needs_email", "label": "Email account", "input_type": "yes_no"},
+          {"field_key": "needs_incode", "label": "Incode account", "input_type": "yes_no"},
+          {"field_key": "needs_desk_phone", "label": "Desk phone", "input_type": "yes_no", "queue": "Telephone & Mobile"},
+          {"field_key": "provides_mobile_number", "label": "Will the employee provide their own mobile phone number?", "input_type": "yes_no"},
+          {"field_key": "mobile_number", "label": "Employee's mobile phone number", "input_type": "text", "show_if": {"field": "provides_mobile_number", "equals": true}},
+          {"field_key": "needs_work_cell", "label": "Work cell phone", "input_type": "yes_no", "queue": "Telephone & Mobile"},
+          {"field_key": "computer_desktop", "label": "Computer, desktop", "input_type": "checkbox", "queue": "Workstations & Devices"},
+          {"field_key": "computer_laptop", "label": "Computer, laptop", "input_type": "checkbox", "queue": "Workstations & Devices"},
+          {"field_key": "door_camera_access", "label": "Door and/or camera access", "input_type": "checkbox", "queue": "Security & Physical Access"},
+          {"field_key": "door_camera_areas", "label": "Which doors, areas, or cameras?", "input_type": "text_area", "show_if": {"field": "door_camera_access", "equals": true}, "queue": "Security & Physical Access"}
+        ]
+      },
+      {
+        "group": "ID photo",
+        "fields": [
+          {"field_key": "id_photo", "label": "Photo of the employee for their ID badge", "input_type": "file", "help_text": "A clear, front-facing photo against a plain background.", "file": {"accept": ["image/png", "image/jpeg", "image/webp"], "max_bytes": 10485760}}
+        ]
+      },
       {"field_key": "notes", "label": "Anything else we should know? (optional)", "input_type": "text_area", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["employee_name", "start_date", "job_title", "department", "manager_name", "notes"],
+    "previous_details": {
+      "included": ["A new user account and email address", "Standard access to company-wide systems", "A temporary password for first sign-in"],
+      "not_included": ["Access to specialized or restricted systems -- request that separately with \"Application or System Access\"", "Physical equipment like a computer or phone -- see the Workstations & Devices or Telephone & Mobile categories"],
+      "needed": ["The new employee's full legal name", "Their start date", "Their job title and department", "Their manager's name"]
+    }
   },
   {
     "slug": "employee-account-deactivation",
@@ -31,9 +64,9 @@
     "icon": "🚪",
     "summary": "Disable a departing employee's account and access on their last day.",
     "description": "Use this when an employee is leaving the organization and their account, email, and system access need to be disabled. IT will deactivate access on the date you specify so nothing is left open after they leave.",
-    "included": ["Deactivating the user account and email", "Removing access to company systems", "Forwarding or archiving email if requested"],
-    "not_included": ["Deleting the account outright -- accounts are disabled, not erased, so records stay intact", "Equipment return -- coordinate that separately with your department"],
-    "needed": ["The departing employee's name", "Their last working day", "Whether email should be forwarded and to whom", "Any special handling instructions"],
+    "included": ["Deactivating the user account and email", "Removing access to company systems", "Forwarding email, mailbox access for their manager, and distribution list cleanup, if you choose them", "Equipment retrieval and badge deactivation, if you choose them, passed to the teams that handle them"],
+    "not_included": ["Deleting the account outright -- accounts are disabled, not erased, so records stay intact", "Collecting equipment from off-site locations -- coordinate that with your department"],
+    "needed": ["The departing employee's name and last working day", "What should happen to their email, files, distribution lists, equipment, and badge", "Any special handling instructions"],
     "keywords": ["offboarding", "termination", "disable account", "remove access", "employee leaving"],
     "approval_label": "Manager approval",
     "workflow_pattern": "manager_approval_ticket",
@@ -41,17 +74,35 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "employee_name", "label": "Employee's full name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "last_day", "label": "Last working day", "input_type": "date", "required": true, "options": []},
-      {"field_key": "forward_email_to", "label": "Forward email to (optional -- leave blank if not needed)", "input_type": "text", "required": false, "options": []},
-      {"field_key": "special_instructions", "label": "Any special handling instructions? (optional)", "input_type": "text_area", "required": false, "options": []}
-    ]
+      {
+        "group": "Departing employee",
+        "fields": [
+          {"field_key": "employee_name", "label": "Employee's full name", "input_type": "text"},
+          {"field_key": "last_day", "label": "Last working day", "input_type": "date"}
+        ]
+      },
+      {
+        "group": "What should happen to their account?",
+        "fields": [
+          {"field_key": "offboarding_actions", "label": "Choose everything that applies", "input_type": "checkbox_group", "required": false, "options": [{"value": "forward_email", "label": "Forward their email"}, {"value": "manager_mailbox_access", "label": "Give their manager access to their mailbox and OneDrive"}, {"value": "remove_distribution_lists", "label": "Remove them from distribution lists"}, {"value": "retrieve_equipment", "label": "Retrieve their equipment", "queue": "Workstations & Devices"}, {"value": "deactivate_badge", "label": "Deactivate their badge", "queue": "Security & Physical Access"}]},
+          {"field_key": "forward_email_to", "label": "Forward email to", "input_type": "text", "required": false, "show_if": {"field": "offboarding_actions", "equals": "forward_email"}, "help_text": "Leave blank to forward to their manager."},
+          {"field_key": "special_instructions", "label": "Any special handling instructions?", "input_type": "text_area", "required": false}
+        ]
+      }
+    ],
+    "previous_field_keys": ["employee_name", "last_day", "forward_email_to", "special_instructions"],
+    "previous_details": {
+      "included": ["Deactivating the user account and email", "Removing access to company systems", "Forwarding or archiving email if requested"],
+      "not_included": ["Deleting the account outright -- accounts are disabled, not erased, so records stay intact", "Equipment return -- coordinate that separately with your department"],
+      "needed": ["The departing employee's name", "Their last working day", "Whether email should be forwarded and to whom", "Any special handling instructions"]
+    }
   },
   {
     "slug": "emergency-account-deactivation",
     "name": "Emergency Account Deactivation",
     "category": "Accounts & Access",
     "icon": "🚨",
+    "kind": "urgent",
     "summary": "Immediately disable an account due to an urgent security or personnel situation.",
     "description": "Use this only for urgent situations, such as an employee departing unexpectedly or a security concern, where account access needs to be disabled right away rather than on a scheduled date. This request should typically be submitted by the employee's manager or a human resources representative on their behalf, since it affects someone else's access.",
     "included": ["Immediate deactivation of the account and access", "Confirmation once access has been disabled"],
@@ -75,6 +126,7 @@
     "name": "Password Reset or Account Unlock",
     "category": "Accounts & Access",
     "icon": "🔑",
+    "kind": "troubleshooting",
     "summary": "Regain access to your account if you're locked out or forgot your password.",
     "description": "Use this if you can't sign in to your work account, your password has expired, or your account was locked after too many failed sign-in attempts. IT will verify your identity and reset your credentials or unlock your account.",
     "included": ["Identity verification", "A temporary password or a reset link", "Help updating saved passwords on your devices"],
@@ -91,13 +143,24 @@
       {"field_key": "contact_number", "label": "Best phone number to reach you", "input_type": "text", "required": true, "options": []},
       {"field_key": "affected_system", "label": "Which system or account is affected? (e.g. email, VPN, a specific application)", "input_type": "text", "required": true, "options": []},
       {"field_key": "best_time", "label": "Best time to reach you, if not right away (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "Caps Lock is off and your keyboard layout is correct", "help_text": "**Windows:** the layout shows next to the clock (for example ENG US); press Windows key + Space to switch.\n**macOS:** check the input menu in the menu bar, or press Control + Space.\nOn a laptop, also check whether Num Lock is on if your password has numbers."},
+        {"label": "You typed your password where you can see it (a plain text box, or the \"show password\" eye) to confirm it's what you think it is", "help_text": "Many sign-in pages have an eye icon in the password box that shows what you typed. Or type it into Notepad (Windows) or TextEdit (macOS) to check for typos, then delete it. Don't save it anywhere."},
+        {"label": "If you were locked out after too many attempts, you waited at least 15 minutes before trying again", "help_text": "Locked accounts unlock on their own after a while. Trying again too soon can restart the timer."},
+        {"label": "You tried your organization's self-service password reset page, if it has one", "help_text": "Look for a \"Forgot password?\" or \"Can't access your account?\" link on the sign-in page. It can usually reset your password using your phone or a backup email address."},
+        {"label": "You tried signing in from a different device or browser", "help_text": "Try a private window (**Windows:** Ctrl + Shift + N in Chrome or Edge; **macOS:** Command + Shift + N in Chrome, or File > New Private Window in Safari), or try your phone. If that works, the problem is saved passwords or cookies on your usual device."}
+      ],
+      "bypasses": [{"label": "My account may be compromised", "reason_code": "account_compromised"}]
+    }
   },
   {
     "slug": "mfa-setup-or-reset",
     "name": "Multi-Factor Authentication Setup or Reset",
     "category": "Accounts & Access",
     "icon": "🔐",
+    "kind": "troubleshooting",
     "summary": "Get help setting up Multi-Factor Authentication (MFA) or resetting it if you've lost your device.",
     "description": "Multi-Factor Authentication (MFA) adds a second verification step, like a code on your phone, when you sign in. Use this if you need MFA set up for the first time, or if you've lost or replaced the device it's linked to and need it reset.",
     "included": ["Setting up MFA on a new device", "Resetting MFA after a lost or replaced device", "A brief walkthrough of how it works"],
@@ -112,9 +175,21 @@
     "questions": [
       {"field_key": "employee_name_id", "label": "Your name and employee ID", "input_type": "text", "required": true, "options": []},
       {"field_key": "affected_system", "label": "Which system or account is this for?", "input_type": "text", "required": true, "options": []},
-      {"field_key": "request_type", "label": "Is this a new setup or a reset?", "input_type": "select", "required": true, "options": [{"value": "new_setup", "label": "New setup"}, {"value": "reset", "label": "Reset (lost or replaced device)"}]},
+      {"field_key": "request_type", "label": "Is this a new setup or a reset?", "input_type": "radio", "required": true, "options": [{"value": "new_setup", "label": "New setup"}, {"value": "reset", "label": "Reset (lost or replaced device)"}]},
       {"field_key": "new_device_type", "label": "New device type, if applicable (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "Your phone's date and time are set automatically", "help_text": "Sign-in codes depend on the clock.\n**iPhone:** Settings > General > Date & Time > Set Automatically.\n**Android:** Settings > System > Date & time > Set time automatically."},
+        {"label": "Your authenticator app is updated to the latest version", "help_text": "Open the App Store (iPhone) or Google Play (Android), find your authenticator app, and tap Update if it's offered."},
+        {"label": "Notifications are allowed for the authenticator app, and Do Not Disturb or Focus is off", "help_text": "**iPhone:** Settings > Notifications > (your authenticator app) > Allow Notifications. Turn Focus off in Control Center.\n**Android:** Settings > Apps > (your authenticator app) > Notifications. Turn Do Not Disturb off in Quick Settings."},
+        {"label": "You tried another sign-in method (a backup code, a text message, or a phone call)", "help_text": "On the sign-in prompt, look for \"Sign in another way\" or \"I can't use my app right now\"."},
+        {"label": "Your phone has cell signal or is connected to Wi-Fi", "help_text": "Sign-in approvals need a data connection. Turn airplane mode off, or connect to Wi-Fi."},
+        {"label": "You restarted your phone", "help_text": "Hold the power button (with a volume button on newer iPhones), choose Restart or Power off, then turn it back on."}
+      ],
+      "bypasses": [{"label": "I lost or replaced my phone", "reason_code": "lost_or_replaced_device"}]
+    },
+    "previous_field_keys": ["employee_name_id", "affected_system", "request_type", "new_device_type"]
   },
   {
     "slug": "directory-shared-folder-access",
@@ -133,11 +208,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "folder_path", "label": "Folder or directory name/path", "input_type": "text", "required": true, "options": []},
-      {"field_key": "access_level", "label": "What level of access do you need?", "input_type": "select", "required": true, "options": [{"value": "read", "label": "Read-only"}, {"value": "edit", "label": "Edit access"}]},
-      {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "folder_owner", "label": "Folder owner's name, if known (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+      {
+        "group": "Folder access",
+        "fields": [
+          {"field_key": "folder_path", "label": "Folder or directory name/path", "input_type": "text"},
+          {"field_key": "access_level", "label": "What level of access do you need?", "input_type": "radio", "options": [{"value": "read", "label": "Read-only"}, {"value": "edit", "label": "Read-write"}]},
+          {"field_key": "duration", "label": "For how long?", "input_type": "select", "options": [{"value": "permanent", "label": "Permanent"}, {"value": "30_days", "label": "30 days"}, {"value": "90_days", "label": "90 days"}]},
+          {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area"},
+          {"field_key": "folder_owner", "label": "Folder owner's name, if known", "input_type": "text", "required": false}
+        ]
+      }
+    ],
+    "previous_field_keys": ["folder_path", "access_level", "reason", "folder_owner"]
   },
   {
     "slug": "application-or-system-access",
@@ -156,11 +238,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "system_name", "label": "Name of the application or system", "input_type": "text", "required": true, "options": []},
-      {"field_key": "access_level", "label": "What level of access do you need? (e.g. view-only, standard user, editor)", "input_type": "text", "required": true, "options": []},
-      {"field_key": "business_reason", "label": "Business reason for the request", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "additional_notes", "label": "Anything else we should know? (optional)", "input_type": "text_area", "required": false, "options": []}
-    ]
+      {
+        "group": "Access needed",
+        "fields": [
+          {"field_key": "system_name", "label": "Name of the application or system", "input_type": "text"},
+          {"field_key": "access_level", "label": "What level of access do you need?", "input_type": "radio", "options": [{"value": "view_only", "label": "View-only"}, {"value": "standard", "label": "Standard user"}, {"value": "editor", "label": "Editor / power user"}, {"value": "administrator", "label": "Administrator"}]},
+          {"field_key": "reason", "label": "Why do you need it?", "input_type": "select", "options": [{"value": "new_to_role", "label": "I'm new to this role"}, {"value": "role_change", "label": "My duties changed"}, {"value": "project", "label": "For a specific project"}, {"value": "covering", "label": "Covering for a coworker"}, {"value": "other", "label": "Other"}]},
+          {"field_key": "business_reason", "label": "Please describe the reason", "input_type": "text_area", "show_if": {"field": "reason", "equals": "other"}},
+          {"field_key": "additional_notes", "label": "Anything else we should know?", "input_type": "text_area", "required": false}
+        ]
+      }
+    ],
+    "previous_field_keys": ["system_name", "access_level", "business_reason", "additional_notes"]
   },
   {
     "slug": "privileged-administrator-access",
@@ -181,9 +270,10 @@
     "questions": [
       {"field_key": "system_name", "label": "System needing administrator access", "input_type": "text", "required": true, "options": []},
       {"field_key": "reason", "label": "Why is administrator-level access required?", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "duration", "label": "Is this ongoing or temporary?", "input_type": "select", "required": true, "options": [{"value": "ongoing", "label": "Ongoing"}, {"value": "temporary", "label": "Temporary"}]},
+      {"field_key": "duration", "label": "Is this ongoing or temporary?", "input_type": "radio", "required": true, "options": [{"value": "ongoing", "label": "Ongoing"}, {"value": "temporary", "label": "Temporary"}]},
       {"field_key": "end_date", "label": "If temporary, end date (optional)", "input_type": "date", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["system_name", "reason", "duration", "end_date"]
   },
   {
     "slug": "role-change-or-employee-transfer",
@@ -202,11 +292,27 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "employee_name", "label": "Employee's name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "previous_role", "label": "Previous role/department", "input_type": "text", "required": true, "options": []},
-      {"field_key": "new_role", "label": "New role/department", "input_type": "text", "required": true, "options": []},
-      {"field_key": "effective_date", "label": "Effective date", "input_type": "date", "required": true, "options": []}
-    ]
+      {
+        "group": "The change",
+        "fields": [
+          {"field_key": "employee_name", "label": "Employee's name", "input_type": "text"},
+          {"field_key": "effective_date", "label": "Effective date", "input_type": "date"},
+          {"field_key": "previous_role", "label": "Previous role/department", "input_type": "text"},
+          {"field_key": "new_role", "label": "New position title", "input_type": "text"},
+          {"field_key": "new_department", "label": "New department", "input_type": "text"},
+          {"field_key": "new_manager", "label": "New manager", "input_type": "text"},
+          {"field_key": "mirror_employee", "label": "Existing employee whose access they should mirror", "input_type": "text", "required": false}
+        ]
+      },
+      {
+        "group": "Access changes",
+        "fields": [
+          {"field_key": "access_changes", "label": "Choose everything that applies", "input_type": "checkbox_group", "required": false, "options": [{"value": "keep_current_access", "label": "Keep their current access as it is"}, {"value": "remove_old_access", "label": "Remove access tied to their old role or department"}, {"value": "add_new_department_access", "label": "Add standard access for their new department"}, {"value": "update_distribution_lists", "label": "Update their email distribution lists"}, {"value": "update_badge_access", "label": "Update their badge or door access", "queue": "Security & Physical Access"}, {"value": "move_equipment", "label": "Move or swap their equipment", "queue": "Workstations & Devices"}]},
+          {"field_key": "access_details", "label": "Specific systems to add or remove", "input_type": "text_area", "required": false}
+        ]
+      }
+    ],
+    "previous_field_keys": ["employee_name", "previous_role", "new_role", "effective_date"]
   },
   {
     "slug": "shared-mailbox-or-distribution-list",
@@ -225,11 +331,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "request_type", "label": "Is this a new mailbox/list or a change to an existing one?", "input_type": "select", "required": true, "options": [{"value": "new", "label": "New"}, {"value": "change", "label": "Change to an existing one"}]},
-      {"field_key": "name", "label": "Name for the mailbox or list", "input_type": "text", "required": true, "options": []},
-      {"field_key": "purpose", "label": "Purpose", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "members", "label": "Who should have access or be a member?", "input_type": "text_area", "required": true, "options": []}
-    ]
+      {
+        "group": "Mailbox or list",
+        "fields": [
+          {"field_key": "request_type", "label": "Create or modify?", "input_type": "radio", "options": [{"value": "new", "label": "Create a new one"}, {"value": "change", "label": "Modify an existing one"}]},
+          {"field_key": "list_type", "label": "Which kind?", "input_type": "radio", "options": [{"value": "shared_mailbox", "label": "Shared mailbox"}, {"value": "distribution_list", "label": "Distribution list"}]},
+          {"field_key": "name", "label": "Name for the mailbox or list", "input_type": "text"},
+          {"field_key": "purpose", "label": "Purpose", "input_type": "text_area"},
+          {"field_key": "members", "label": "Who should have access or be a member?", "input_type": "text_area"}
+        ]
+      }
+    ],
+    "previous_field_keys": ["request_type", "name", "purpose", "members"]
   },
   {
     "slug": "email-mailbox-setup-or-change",
@@ -273,14 +386,16 @@
       {"field_key": "employee_name_id", "label": "Your name and employee ID", "input_type": "text", "required": true, "options": []},
       {"field_key": "device_description", "label": "Device you'll use to connect", "input_type": "text", "required": true, "options": []},
       {"field_key": "manager_name", "label": "Your manager's name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "duration", "label": "Is this ongoing or temporary remote work?", "input_type": "select", "required": true, "options": [{"value": "ongoing", "label": "Ongoing"}, {"value": "temporary", "label": "Temporary"}]}
-    ]
+      {"field_key": "duration", "label": "Is this ongoing or temporary remote work?", "input_type": "radio", "required": true, "options": [{"value": "ongoing", "label": "Ongoing"}, {"value": "temporary", "label": "Temporary"}]}
+    ],
+    "previous_field_keys": ["employee_name_id", "device_description", "manager_name", "duration"]
   },
   {
     "slug": "wireless-account-access",
     "name": "Wireless Account Access",
     "category": "Network & Connectivity",
     "icon": "📶",
+    "kind": "troubleshooting",
     "summary": "Get your work devices connected to the office wireless network.",
     "description": "Use this if you need your work laptop, tablet, or phone connected to the office wireless network, or if you're having trouble staying connected.",
     "included": ["Wireless network credentials for work devices", "Basic connection troubleshooting"],
@@ -296,7 +411,18 @@
       {"field_key": "employee_name", "label": "Your name", "input_type": "text", "required": true, "options": []},
       {"field_key": "devices", "label": "Device(s) needing access", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "location", "label": "Your work location", "input_type": "text", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "Wi-Fi is turned on and airplane mode is off", "help_text": "**Windows:** click the network icon next to the clock.\n**macOS:** click the Wi-Fi icon in the menu bar.\nOn a phone, check Control Center (iPhone) or Quick Settings (Android)."},
+        {"label": "You disconnected from the network, chose \"Forget\", and connected again", "help_text": "**Windows:** Settings > Network & internet > Wi-Fi > Manage known networks > Forget.\n**macOS:** System Settings > Wi-Fi > the network's details > Forget This Network.\n**iPhone/Android:** tap the network name, then Forget."},
+        {"label": "You restarted the device", "help_text": "**Windows:** Start > Power > Restart.\n**macOS:** Apple menu > Restart.\nOn a phone, power it off and back on."},
+        {"label": "You checked whether another device has the same problem or works fine", "help_text": "This tells IT whether the problem is the network or your device."},
+        {"label": "All updates are installed, and you restarted afterward", "help_text": "**Windows:** Start > Settings > Windows Update > Check for updates.\n**macOS:** Apple menu > System Settings > General > Software Update.\nRestart when it asks, even if it says it's optional."},
+        {"label": "You moved closer to a wireless access point", "help_text": "Walls, elevators, and distance weaken the signal. Try again somewhere you know has good coverage."}
+      ],
+      "bypasses": []
+    }
   },
   {
     "slug": "guest-wifi-access",
@@ -315,10 +441,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "guest_name_org", "label": "Guest's name and organization", "input_type": "text", "required": true, "options": []},
-      {"field_key": "dates_needed", "label": "Date(s) access is needed", "input_type": "text", "required": true, "options": []},
-      {"field_key": "host_name", "label": "Who is hosting the visit?", "input_type": "text", "required": true, "options": []}
-    ]
+      {
+        "group": "Guest access",
+        "fields": [
+          {"field_key": "guest_name_org", "label": "Guest's name and organization", "input_type": "text"},
+          {"field_key": "start_date", "label": "First day access is needed", "input_type": "date"},
+          {"field_key": "duration", "label": "For how long?", "input_type": "select", "options": [{"value": "1_day", "label": "1 day"}, {"value": "3_days", "label": "3 days"}, {"value": "1_week", "label": "1 week"}]},
+          {"field_key": "guest_count", "label": "How many guests?", "input_type": "number"},
+          {"field_key": "host_name", "label": "Who is hosting the visit?", "input_type": "text"}
+        ]
+      }
+    ],
+    "previous_field_keys": ["guest_name_org", "dates_needed", "host_name"]
   },
   {
     "slug": "new-wired-network-cable-port",
@@ -426,10 +560,11 @@
     "published": true,
     "questions": [
       {"field_key": "recipient_name", "label": "Who is the computer for?", "input_type": "text", "required": true, "options": []},
-      {"field_key": "device_type", "label": "Laptop or desktop?", "input_type": "select", "required": true, "options": [{"value": "laptop", "label": "Laptop"}, {"value": "desktop", "label": "Desktop"}]},
+      {"field_key": "device_type", "label": "Laptop or desktop?", "input_type": "radio", "required": true, "options": [{"value": "laptop", "label": "Laptop"}, {"value": "desktop", "label": "Desktop"}]},
       {"field_key": "justification", "label": "Business justification", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "budget_code", "label": "Budget or project code, if known (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["recipient_name", "device_type", "justification", "budget_code"]
   },
   {
     "slug": "hardware-upgrade-request",
@@ -458,6 +593,7 @@
     "name": "Hardware Repair / Break-Fix",
     "category": "Workstations & Devices",
     "icon": "🔧",
+    "kind": "troubleshooting",
     "summary": "Report a broken or malfunctioning piece of computer hardware for repair.",
     "description": "Use this if a computer, monitor, or other piece of hardware has stopped working properly, such as a cracked screen, a computer that won't turn on, or a failing part.",
     "included": ["Diagnosis of the hardware issue", "Repair or part replacement", "A loaner device if yours is out for repair and one is available"],
@@ -473,7 +609,18 @@
       {"field_key": "device_description", "label": "Device asset tag or description", "input_type": "text", "required": true, "options": []},
       {"field_key": "problem_description", "label": "Description of the problem", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "when_started", "label": "When did the problem start?", "input_type": "text", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "You did a full shut down and restart (not just sleep or closing the lid)", "help_text": "**Windows:** Start > Power > Restart.\n**macOS:** Apple menu > Restart.\nClosing the lid or briefly pressing the power button only puts it to sleep."},
+        {"label": "All available updates are installed, and you restarted afterward", "help_text": "**Windows:** Start > Settings > Windows Update > Check for updates.\n**macOS:** Apple menu > System Settings > General > Software Update.\nRestart when it asks, even if it says it's optional."},
+        {"label": "You unplugged the power and cables, then plugged them back in firmly", "help_text": "Check both ends of each cable: at the device and at the wall, dock, or monitor."},
+        {"label": "You disconnected all external devices (dock, USB devices, extra monitors) and tested again", "help_text": "If the problem goes away, reconnect them one at a time to find which one causes it, and mention it in your request."},
+        {"label": "You tried a different power outlet or power adapter", "help_text": "Use a wall outlet rather than a power strip if you can. A charging light on the adapter or device shows whether it's getting power."},
+        {"label": "You wrote down the exact error message, or took a photo of the screen", "help_text": "A phone photo of the screen is fine.\n**Windows:** Windows key + Shift + S takes a screenshot.\n**macOS:** Command + Shift + 4."}
+      ],
+      "bypasses": [{"label": "There's physical damage, smoke, or a burning smell", "reason_code": "physical_damage"}]
+    }
   },
   {
     "slug": "peripherals-and-accessories",
@@ -492,10 +639,17 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "items_needed", "label": "Item(s) needed", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "location", "label": "Your work location", "input_type": "text", "required": true, "options": []}
-    ]
+      {
+        "group": "Accessories",
+        "fields": [
+          {"field_key": "items_needed", "label": "Item(s) needed", "input_type": "checkbox_group", "options": [{"value": "monitor", "label": "Monitor"}, {"value": "keyboard", "label": "Keyboard"}, {"value": "mouse", "label": "Mouse"}, {"value": "headset", "label": "Headset"}, {"value": "docking_station", "label": "Docking station"}, {"value": "other", "label": "Other"}]},
+          {"field_key": "items_other", "label": "What other item(s)?", "input_type": "text", "show_if": {"field": "items_needed", "equals": "other"}},
+          {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area"},
+          {"field_key": "location", "label": "Your work location", "input_type": "text"}
+        ]
+      }
+    ],
+    "previous_field_keys": ["items_needed", "reason", "location"]
   },
   {
     "slug": "equipment-move",
@@ -537,10 +691,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "device_type", "label": "Type of device needed", "input_type": "text", "required": true, "options": []},
-      {"field_key": "dates_needed", "label": "Dates you'll need it", "input_type": "text", "required": true, "options": []},
-      {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area", "required": true, "options": []}
-    ]
+      {
+        "group": "Loaner device",
+        "fields": [
+          {"field_key": "device_type", "label": "Type of device needed", "input_type": "radio", "options": [{"value": "laptop", "label": "Laptop"}, {"value": "projector", "label": "Projector"}, {"value": "other", "label": "Other"}]},
+          {"field_key": "device_type_other", "label": "What device do you need?", "input_type": "text", "show_if": {"field": "device_type", "equals": "other"}},
+          {"field_key": "needed_from", "label": "Needed from", "input_type": "date"},
+          {"field_key": "return_by", "label": "Return by", "input_type": "date"},
+          {"field_key": "reason", "label": "Reason for the request", "input_type": "text_area"}
+        ]
+      }
+    ],
+    "previous_field_keys": ["device_type", "dates_needed", "reason"]
   },
   {
     "slug": "computer-refresh-replacement",
@@ -583,8 +745,9 @@
     "questions": [
       {"field_key": "device_description", "label": "Device's asset tag or description", "input_type": "text", "required": true, "options": []},
       {"field_key": "location", "label": "Current location", "input_type": "text", "required": true, "options": []},
-      {"field_key": "certificate_needed", "label": "Do you need a certificate of destruction?", "input_type": "boolean", "required": false, "options": []}
-    ]
+      {"field_key": "certificate_needed", "label": "Do you need a certificate of destruction?", "input_type": "yes_no", "required": false, "options": []}
+    ],
+    "previous_field_keys": ["device_description", "location", "certificate_needed"]
   },
   {
     "slug": "software-access-existing-licensed",
@@ -603,10 +766,18 @@
     "target_unit": "business_days",
     "published": true,
     "questions": [
-      {"field_key": "software_name", "label": "Name of the software", "input_type": "text", "required": true, "options": []},
-      {"field_key": "reason", "label": "Reason you need it", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "asset_tag", "label": "Your computer's asset tag, if known (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+      {
+        "group": "Software access",
+        "fields": [
+          {"field_key": "software_name", "label": "Name of the software", "input_type": "text"},
+          {"field_key": "access_level", "label": "What level of access do you need?", "input_type": "radio", "options": [{"value": "standard", "label": "Standard user"}, {"value": "power_user", "label": "Power user / administrator"}]},
+          {"field_key": "reason_type", "label": "Why do you need it?", "input_type": "select", "options": [{"value": "new_to_role", "label": "I'm new to this role"}, {"value": "role_change", "label": "My duties changed"}, {"value": "project", "label": "For a specific project"}, {"value": "other", "label": "Other"}]},
+          {"field_key": "reason", "label": "Please describe the reason", "input_type": "text_area", "show_if": {"field": "reason_type", "equals": "other"}},
+          {"field_key": "asset_tag", "label": "Your computer's asset tag, if known", "input_type": "text", "required": false}
+        ]
+      }
+    ],
+    "previous_field_keys": ["software_name", "reason", "asset_tag"]
   },
   {
     "slug": "new-software-installation-or-purchase",
@@ -649,9 +820,10 @@
     "published": true,
     "questions": [
       {"field_key": "software_name", "label": "Software name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "request_type", "label": "Is this a renewal or a change in license count?", "input_type": "select", "required": true, "options": [{"value": "renewal", "label": "Renewal"}, {"value": "change", "label": "Change license count"}]},
+      {"field_key": "request_type", "label": "Is this a renewal or a change in license count?", "input_type": "radio", "required": true, "options": [{"value": "renewal", "label": "Renewal"}, {"value": "change", "label": "Change license count"}]},
       {"field_key": "new_license_count", "label": "New number of licenses, if changing (optional)", "input_type": "number", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["software_name", "request_type", "new_license_count"]
   },
   {
     "slug": "software-removal-or-uninstall",
@@ -886,9 +1058,10 @@
     "questions": [
       {"field_key": "recipient_name", "label": "Who is the device for?", "input_type": "text", "required": true, "options": []},
       {"field_key": "business_reason", "label": "Business reason", "input_type": "text_area", "required": true, "options": []},
-      {"field_key": "device_type", "label": "Phone or tablet?", "input_type": "select", "required": true, "options": [{"value": "phone", "label": "Phone"}, {"value": "tablet", "label": "Tablet"}]},
+      {"field_key": "device_type", "label": "Phone or tablet?", "input_type": "radio", "required": true, "options": [{"value": "phone", "label": "Phone"}, {"value": "tablet", "label": "Tablet"}]},
       {"field_key": "budget_code", "label": "Budget or project code, if known (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["recipient_name", "business_reason", "device_type", "budget_code"]
   },
   {
     "slug": "fax-line-setup-or-change",
@@ -908,9 +1081,10 @@
     "published": true,
     "questions": [
       {"field_key": "location", "label": "Location needing the fax line", "input_type": "text", "required": true, "options": []},
-      {"field_key": "request_type", "label": "Is this a new line or a change to an existing line?", "input_type": "select", "required": true, "options": [{"value": "new", "label": "New line"}, {"value": "change", "label": "Change to existing line"}]},
+      {"field_key": "request_type", "label": "Is this a new line or a change to an existing line?", "input_type": "radio", "required": true, "options": [{"value": "new", "label": "New line"}, {"value": "change", "label": "Change to existing line"}]},
       {"field_key": "details", "label": "Details of what's needed or what should change", "input_type": "text_area", "required": true, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["location", "request_type", "details"]
   },
   {
     "slug": "new-audio-visual-request",
@@ -939,6 +1113,7 @@
     "name": "Conference or Training Room Support",
     "category": "Audio/Visual & Collaboration",
     "icon": "🧑‍🏫",
+    "kind": "troubleshooting",
     "summary": "Get help with the equipment in a conference or training room.",
     "description": "Use this if the equipment in a conference or training room isn't working correctly, such as a display not turning on or audio not working.",
     "included": ["Troubleshooting and repair of existing room equipment"],
@@ -953,7 +1128,17 @@
     "questions": [
       {"field_key": "room_location", "label": "Room name or location", "input_type": "text", "required": true, "options": []},
       {"field_key": "problem_description", "label": "Description of the problem", "input_type": "text_area", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "All devices are powered on (display or projector, speakers, room computer)", "help_text": "Look for a power or standby light on each one."},
+        {"label": "The correct input source is selected on the display or projector", "help_text": "Press Input or Source on the remote or the display, and choose the port your cable is plugged into (for example HDMI 1)."},
+        {"label": "Cables are firmly connected at both ends", "help_text": "Reseat the video cable at the laptop and at the wall plate or display. Try another cable or adapter if one is there."},
+        {"label": "The remotes have working batteries"},
+        {"label": "You tried the room's restart or reset steps, if any are posted in the room"}
+      ],
+      "bypasses": []
+    }
   },
   {
     "slug": "event-or-meeting-av-setup",
@@ -982,6 +1167,7 @@
     "name": "Video Conferencing Setup or Troubleshooting",
     "category": "Audio/Visual & Collaboration",
     "icon": "🖥️",
+    "kind": "troubleshooting",
     "summary": "Get help setting up or troubleshooting video conferencing.",
     "description": "Use this if you need help setting up video conferencing for a meeting, or if you're having trouble with camera, microphone, or connection issues during video calls.",
     "included": ["Video conferencing setup help", "Troubleshooting camera, microphone, or connection issues"],
@@ -997,7 +1183,19 @@
       {"field_key": "issue_description", "label": "Description of the issue or need", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "meeting_datetime", "label": "Meeting date and time, if applicable (optional)", "input_type": "text", "required": false, "options": []},
       {"field_key": "room_or_device", "label": "Room or device involved", "input_type": "text", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "You fully quit and reopened the meeting app", "help_text": "Closing the window isn't enough.\n**Windows:** right-click the app's icon near the clock and choose Quit.\n**macOS:** Command + Q."},
+        {"label": "The right microphone, camera, and speaker are selected in the app's settings", "help_text": "Look for Settings > Audio & Video (or Devices) in the app, or the arrow next to the mic and camera buttons during a meeting."},
+        {"label": "Your computer allows the app to use the microphone and camera", "help_text": "**Windows:** Settings > Privacy & security > Camera, and Microphone: allow the app.\n**macOS:** System Settings > Privacy & Security > Camera, and Microphone: turn the app on, then reopen it."},
+        {"label": "You unplugged and reconnected your headset or webcam", "help_text": "Try a different USB port. For a Bluetooth headset, turn Bluetooth off and back on."},
+        {"label": "The meeting app is updated to the latest version", "help_text": "Most meeting apps have Check for Updates in their Help or profile menu."},
+        {"label": "You tried joining the meeting from a web browser instead", "help_text": "Meeting invites usually include a \"Join from your browser\" option."},
+        {"label": "You restarted your computer", "help_text": "**Windows:** Start > Power > Restart.\n**macOS:** Apple menu > Restart."}
+      ],
+      "bypasses": []
+    }
   },
   {
     "slug": "server-or-virtual-machine-request",
@@ -1062,14 +1260,16 @@
     "questions": [
       {"field_key": "what_to_backup", "label": "What needs to be backed up?", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "frequency_preference", "label": "Preferred backup frequency, if any (optional)", "input_type": "text", "required": false, "options": []},
-      {"field_key": "request_type", "label": "Is this a new setup or a change to an existing one?", "input_type": "select", "required": true, "options": [{"value": "new", "label": "New setup"}, {"value": "change", "label": "Change to existing setup"}]}
-    ]
+      {"field_key": "request_type", "label": "Is this a new setup or a change to an existing one?", "input_type": "radio", "required": true, "options": [{"value": "new", "label": "New setup"}, {"value": "change", "label": "Change to existing setup"}]}
+    ],
+    "previous_field_keys": ["what_to_backup", "frequency_preference", "request_type"]
   },
   {
     "slug": "data-or-file-restore-from-backup",
     "name": "Data or File Restore from Backup",
     "category": "Servers, Data & Infrastructure",
     "icon": "⏪",
+    "kind": "troubleshooting",
     "summary": "Recover a deleted or lost file from backup.",
     "description": "Use this if a file, folder, or piece of data was accidentally deleted or lost and needs to be restored from a backup.",
     "included": ["Locating and restoring the requested file(s) from the most recent available backup"],
@@ -1085,7 +1285,17 @@
       {"field_key": "file_description", "label": "File or folder name and location", "input_type": "text", "required": true, "options": []},
       {"field_key": "last_known_good", "label": "When was it last known to exist?", "input_type": "text", "required": true, "options": []},
       {"field_key": "deleted_when", "label": "Roughly when was it deleted or lost? (optional)", "input_type": "text", "required": false, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "You checked the Recycle Bin (Windows) or Trash (macOS)", "help_text": "**Windows:** open Recycle Bin on the desktop, right-click the file, and choose Restore.\n**macOS:** open Trash in the Dock, right-click the file, and choose Put Back.\nOneDrive, SharePoint, and Google Drive each have their own recycle bin on the web, too."},
+        {"label": "You searched for the file by name on your computer and in cloud storage", "help_text": "**Windows:** type the name in the Start menu or File Explorer's search box.\n**macOS:** press Command + Space to open Spotlight.\nAlso search OneDrive, SharePoint, or Google Drive on the web."},
+        {"label": "You checked version history in OneDrive, SharePoint, or Google Drive", "help_text": "Right-click the file (or open it on the web) and choose Version history to restore an earlier copy."},
+        {"label": "You asked teammates who share the folder whether they moved it or have a copy"},
+        {"label": "You know roughly where the file was (its folder) and when you last saw it", "help_text": "The request asks for both; IT needs them to find the right backup."}
+      ],
+      "bypasses": []
+    }
   },
   {
     "slug": "database-access-or-request",
@@ -1127,9 +1337,10 @@
     "published": true,
     "questions": [
       {"field_key": "domain_or_system", "label": "Domain or system name", "input_type": "text", "required": true, "options": []},
-      {"field_key": "request_type", "label": "Is this a new certificate or a renewal?", "input_type": "select", "required": true, "options": [{"value": "new", "label": "New certificate"}, {"value": "renewal", "label": "Renewal"}]},
+      {"field_key": "request_type", "label": "Is this a new certificate or a renewal?", "input_type": "radio", "required": true, "options": [{"value": "new", "label": "New certificate"}, {"value": "renewal", "label": "Renewal"}]},
       {"field_key": "expiration_date", "label": "Expiration date, if renewing (optional)", "input_type": "date", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["domain_or_system", "request_type", "expiration_date"]
   },
   {
     "slug": "website-or-intranet-content-change",
@@ -1158,6 +1369,7 @@
     "name": "Report a Security Incident",
     "category": "Security & Physical Access",
     "icon": "🚨",
+    "kind": "urgent",
     "summary": "Report a suspected security incident right away.",
     "description": "Use this to report a suspected security incident, such as unauthorized access, a lost device with sensitive data, or unusual account activity. The target time below is for an initial response, not full resolution -- a real incident may take longer to fully investigate and resolve.",
     "included": ["An initial response and assessment", "Guidance on next steps"],
@@ -1181,6 +1393,7 @@
     "name": "Report a Suspicious or Phishing Email",
     "category": "Security & Physical Access",
     "icon": "🎣",
+    "kind": "urgent",
     "summary": "Report an email that looks like a phishing attempt or scam.",
     "description": "Use this to report an email that looks suspicious, asks for sensitive information, or seems like a phishing attempt -- a fake message trying to trick you into giving up information or clicking a harmful link.",
     "included": ["Review of the reported email", "Blocking the sender if confirmed malicious", "Guidance if you clicked a link or entered information"],
@@ -1195,9 +1408,10 @@
     "questions": [
       {"field_key": "appeared_from", "label": "Who did the email appear to be from?", "input_type": "text", "required": true, "options": []},
       {"field_key": "subject_line", "label": "Subject line", "input_type": "text", "required": true, "options": []},
-      {"field_key": "clicked_or_replied", "label": "Did you click any links or reply?", "input_type": "boolean", "required": true, "options": []},
+      {"field_key": "clicked_or_replied", "label": "Did you click any links or reply?", "input_type": "yes_no", "required": true, "options": []},
       {"field_key": "additional_details", "label": "Anything else to add? (optional)", "input_type": "text_area", "required": false, "options": []}
-    ]
+    ],
+    "previous_field_keys": ["appeared_from", "subject_line", "clicked_or_replied", "additional_details"]
   },
   {
     "slug": "new-access-control-request",
@@ -1226,6 +1440,7 @@
     "name": "Access Badge or Key Card Change",
     "category": "Security & Physical Access",
     "icon": "🪪",
+    "kind": "troubleshooting",
     "summary": "Report a lost, damaged, or malfunctioning access badge or key card.",
     "description": "Use this to request a replacement badge or key card if yours is lost, damaged, or not working, or to have an old one deactivated.",
     "included": ["Deactivating the old badge, if applicable", "Issuing a replacement"],
@@ -1239,9 +1454,19 @@
     "published": true,
     "questions": [
       {"field_key": "employee_name_id", "label": "Your name and employee ID", "input_type": "text", "required": true, "options": []},
-      {"field_key": "issue_type", "label": "Is the badge lost, damaged, or malfunctioning?", "input_type": "select", "required": true, "options": [{"value": "lost", "label": "Lost"}, {"value": "damaged", "label": "Damaged"}, {"value": "malfunctioning", "label": "Malfunctioning"}]},
+      {"field_key": "issue_type", "label": "Is the badge lost, damaged, or malfunctioning?", "input_type": "radio", "required": true, "options": [{"value": "lost", "label": "Lost"}, {"value": "damaged", "label": "Damaged"}, {"value": "malfunctioning", "label": "Malfunctioning"}]},
       {"field_key": "location", "label": "Your work location", "input_type": "text", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "You tried the badge on a different reader", "help_text": "If it works elsewhere, the problem is probably that one reader. Mention which door in your request."},
+        {"label": "The badge isn't cracked or bent, and its surface is clean"},
+        {"label": "You took the badge out of its wallet or holder, away from your phone and other cards", "help_text": "Phones, magnetic cases, and other cards can stop the reader from seeing the badge."},
+        {"label": "You confirmed the door isn't locked by schedule (for example after hours or on a holiday)"}
+      ],
+      "bypasses": [{"label": "My badge is lost or stolen", "reason_code": "lost_or_stolen_badge"}]
+    },
+    "previous_field_keys": ["employee_name_id", "issue_type", "location"]
   },
   {
     "slug": "security-alarm-system-support",
@@ -1402,6 +1627,7 @@
     "name": "Report an Outage or Service Problem",
     "category": "Other",
     "icon": "⚠️",
+    "kind": "troubleshooting",
     "summary": "Report a system outage or something that isn't working.",
     "description": "Use this to report that a system, service, or piece of equipment is down or not working correctly. The target time below is for an initial response, not full resolution -- how long a fix takes depends on the problem.",
     "included": ["An initial response and assessment", "Status updates as the issue is worked"],
@@ -1418,7 +1644,16 @@
       {"field_key": "problem_description", "label": "Description of the problem", "input_type": "text_area", "required": true, "options": []},
       {"field_key": "who_else_affected", "label": "Who else is affected? (optional)", "input_type": "text", "required": false, "options": []},
       {"field_key": "when_started", "label": "When did it start?", "input_type": "text", "required": true, "options": []}
-    ]
+    ],
+    "checklist": {
+      "items": [
+        {"label": "You restarted the app, or your computer", "help_text": "**Windows:** Start > Power > Restart.\n**macOS:** Apple menu > Restart."},
+        {"label": "You tried another device or network", "help_text": "For example, your phone on cellular data instead of Wi-Fi."},
+        {"label": "You checked the IT status page or recent IT announcements, if your organization has them"},
+        {"label": "You asked a coworker whether they see the same problem"}
+      ],
+      "bypasses": [{"label": "Several people or a whole site are affected", "reason_code": "widespread_outage"}]
+    }
   },
   {
     "slug": "body-worn-camera-request",

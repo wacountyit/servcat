@@ -8,27 +8,47 @@
 //! steps, since a single shared set of questions could never fit both e.g.
 //! "New Computer Request" and "Printer Access".
 //!
-//! Idempotent by `slug`: an item already present (by slug) is skipped
-//! entirely, whether or not it's still `is_active` -- so an admin's edits,
-//! or a soft-delete via deactivation, are never overwritten by re-running
-//! this. See `routes: crate::web::pages::admin::catalog` for how this is
-//! exposed both automatically (main.rs, first run only) and as an admin
-//! action ("Load starter catalog").
+//! Idempotent by `slug`, and never overwrites an admin's customizations:
+//!
+//! - An item not yet present (by slug) is created, along with its kind and
+//!   self-help checklist.
+//! - An item already present is otherwise left alone, except that each
+//!   `SEED_REVISION`'s upgrades are applied to it at most once (tracked by
+//!   `seed_revision` on the row): its `kind`, only if still the default
+//!   `request`; a checklist, only if it has none; its form, only if it's
+//!   still running the exact workflow the seed originally created (by name
+//!   and question keys -- workflow definitions are immutable, so that's a
+//!   reliable signal); and its included/not-included/needed copy, only if
+//!   that still matches what the seed originally wrote. After that, an
+//!   admin who changes any of it back is never overridden again.
+//! - A removed (deactivated) item stays deactivated.
+//!
+//! See `routes: crate::web::pages::admin::catalog` for how this is exposed
+//! both automatically (main.rs, first run only) and as an admin action
+//! ("Load starter catalog").
 
 use serde::Deserialize;
 use servcat_db::{
     Pool,
-    repositories::{catalog, workflow_definitions},
+    repositories::{catalog, checklists, workflow_definitions},
 };
 use servcat_model::{
-    ApproverResolution, CatalogItemDetails, EndOutcome, InputType, NewServiceCatalogItem,
-    NewWorkflowDefinition, QuestionOption, Role, Step, StepKind, TargetUnit, WorkflowGraph,
+    ApproverResolution, CatalogItemDetails, EndOutcome, FormField, InputType,
+    NewServiceCatalogItem, NewWorkflowDefinition, QuestionOption, ReplaceChecklist, Role,
+    ServiceCatalogItem, ServiceKind, Step, StepKind, TargetUnit, UpdateServiceCatalogItem,
+    WorkflowGraph,
 };
 use uuid::Uuid;
 
 use crate::error::ApiError;
 
 const SEED_JSON: &str = include_str!("../seed/starter_catalog.json");
+
+/// Bump when the seed file gains upgrades that existing installs should
+/// receive once (see the module docs). Revision 2: service kinds,
+/// self-help checklists, and structured (grouped yes/no, checkbox, radio,
+/// date, file) forms.
+pub const SEED_REVISION: i32 = 2;
 
 #[derive(Debug, Deserialize)]
 struct SeedItem {
@@ -47,7 +67,41 @@ struct SeedItem {
     target_value: i32,
     target_unit: TargetUnit,
     published: bool,
-    questions: Vec<SeedQuestion>,
+    #[serde(default)]
+    kind: ServiceKind,
+    #[serde(default)]
+    checklist: Option<ReplaceChecklist>,
+    questions: Vec<SeedStep>,
+    /// The question field keys, in order, of the workflow an earlier seed
+    /// revision created for this item -- present only on items whose form
+    /// has changed since. An existing item still running exactly that
+    /// workflow gets the new form; anything else is left alone.
+    #[serde(default)]
+    previous_field_keys: Option<Vec<String>>,
+    /// The included/not-included/needed copy an earlier seed revision
+    /// wrote, present only on items whose copy has changed since; replaced
+    /// only if the item's copy still matches it exactly.
+    #[serde(default)]
+    previous_details: Option<SeedDetails>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct SeedDetails {
+    included: Vec<String>,
+    not_included: Vec<String>,
+    needed: Vec<String>,
+}
+
+/// One screen of the form: a single question, or several fields shown
+/// together (`{"group": "<title>", "fields": [FormField, ...]}`).
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SeedStep {
+    Group {
+        group: String,
+        fields: Vec<FormField>,
+    },
+    Question(SeedQuestion),
 }
 
 /// The five reusable approval/ticket *shapes* every seeded item is built
@@ -71,18 +125,14 @@ struct SeedQuestion {
     input_type: InputType,
     required: bool,
     #[serde(default)]
-    options: Vec<SeedOption>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SeedOption {
-    value: String,
-    label: String,
+    options: Vec<QuestionOption>,
 }
 
 #[derive(Debug, Default)]
 pub struct SeedSummary {
     pub added: usize,
+    /// Existing items that received this revision's upgrades.
+    pub upgraded: usize,
     pub skipped: usize,
     /// Names of items skipped because their slug already existed --
     /// surfaced in the admin-triggered "Load starter catalog" confirmation
@@ -100,42 +150,36 @@ fn parse_seed_items() -> Vec<SeedItem> {
 
 /// Runs the idempotent seed against `pool`, attributing every created
 /// `WorkflowDefinition`/`ServiceCatalogItem` to `created_by`. Fetches every
-/// existing item's slug up front (one query) rather than one
-/// `get_by_slug` lookup per seed item, since the whole seed file is
-/// typically checked in a single call anyway.
+/// existing item up front (one query) rather than one `get_by_slug` lookup
+/// per seed item, since the whole seed file is typically checked in a
+/// single call anyway.
 pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError> {
     let items = parse_seed_items();
-    let existing_slugs: std::collections::HashSet<String> = catalog::list(pool, true)
+    let existing: std::collections::HashMap<String, ServiceCatalogItem> = catalog::list(pool, true)
         .await?
         .into_iter()
-        .filter_map(|item| item.slug)
+        .filter_map(|item| item.slug.clone().map(|slug| (slug, item)))
         .collect();
 
     let mut summary = SeedSummary::default();
 
     for (index, item) in items.iter().enumerate() {
-        if existing_slugs.contains(&item.slug) {
-            summary.skipped += 1;
-            summary.skipped_names.push(item.name.clone());
+        if let Some(current) = existing.get(&item.slug) {
+            let upgraded = current.seed_revision < SEED_REVISION
+                && upgrade(pool, current, item, created_by).await?;
+            if current.seed_revision < SEED_REVISION {
+                catalog::set_seed_revision(pool, current.id, SEED_REVISION).await?;
+            }
+            if upgraded {
+                summary.upgraded += 1;
+            } else {
+                summary.skipped += 1;
+                summary.skipped_names.push(item.name.clone());
+            }
             continue;
         }
 
-        let graph = build_graph(&item.workflow_pattern, &item.questions);
-        let workflow = workflow_definitions::create(
-            pool,
-            &NewWorkflowDefinition {
-                name: format!("{} (starter catalog)", item.name),
-                graph,
-                field_mapping: None,
-                target_system: None,
-            },
-            created_by,
-        )
-        .await?;
-        // Published, not left as a draft: these are meant to be usable the
-        // moment they're seeded, same as the catalog item itself (unless
-        // the item is one of the optional, seeded-as-draft packs below).
-        workflow_definitions::set_published(pool, workflow.id, true).await?;
+        let workflow = create_workflow(pool, item, None, created_by).await?;
 
         let created = catalog::create(
             pool,
@@ -154,7 +198,7 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
                 target_value: Some(item.target_value),
                 target_unit: Some(item.target_unit),
                 category: Some(item.category.clone()),
-                kind: Default::default(),
+                kind: item.kind,
                 icon: Some(item.icon.clone()),
                 sort_order: index as i32,
                 workflow_definition_id: workflow.id,
@@ -162,6 +206,10 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
             created_by,
         )
         .await?;
+        if let Some(checklist) = &item.checklist {
+            checklists::replace(pool, created.id, checklist).await?;
+        }
+        catalog::set_seed_revision(pool, created.id, SEED_REVISION).await?;
 
         if !item.published {
             catalog::deactivate(pool, created.id).await?;
@@ -170,6 +218,146 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
     }
 
     Ok(summary)
+}
+
+fn seeded_workflow_name(item: &SeedItem) -> String {
+    format!("{} (starter catalog)", item.name)
+}
+
+/// Creates (and publishes) the workflow for `item`'s current form. When
+/// replacing an earlier seeded workflow, it becomes that workflow's next
+/// version and keeps its connector configuration (`target_system` and
+/// `field_mapping`), which an admin may have set on it.
+async fn create_workflow(
+    pool: &Pool,
+    item: &SeedItem,
+    replacing: Option<&servcat_model::WorkflowDefinition>,
+    created_by: Uuid,
+) -> Result<servcat_model::WorkflowDefinition, ApiError> {
+    let new = NewWorkflowDefinition {
+        name: seeded_workflow_name(item),
+        graph: build_graph(&item.workflow_pattern, &item.questions),
+        field_mapping: replacing.and_then(|d| d.field_mapping.clone()),
+        target_system: replacing.and_then(|d| d.target_system),
+    };
+    let workflow = match replacing {
+        Some(_) => workflow_definitions::create_next_version(pool, &new, created_by).await?,
+        None => workflow_definitions::create(pool, &new, created_by).await?,
+    };
+    // Published, not left as a draft: these are meant to be usable the
+    // moment they're seeded, same as the catalog item itself (unless
+    // the item is one of the optional, seeded-as-draft packs below).
+    workflow_definitions::set_published(pool, workflow.id, true).await?;
+    Ok(workflow)
+}
+
+/// Question field keys in step order (a group contributes each of its
+/// fields), for comparing a stored workflow against `previous_field_keys`.
+fn question_keys(graph: &WorkflowGraph) -> Vec<String> {
+    graph
+        .steps
+        .iter()
+        .flat_map(|step| match &step.kind {
+            StepKind::Question { field_key, .. } => vec![field_key.clone()],
+            StepKind::Group { fields, .. } => fields.iter().map(|f| f.field_key.clone()).collect(),
+            _ => vec![],
+        })
+        .collect()
+}
+
+/// Whether `current`'s workflow is still exactly the one an earlier seed
+/// revision created for `item` (see `SeedItem::previous_field_keys`).
+fn is_original_seeded_workflow(
+    definition: &servcat_model::WorkflowDefinition,
+    item: &SeedItem,
+) -> bool {
+    item.previous_field_keys.as_ref().is_some_and(|keys| {
+        definition.name == seeded_workflow_name(item) && question_keys(&definition.graph) == *keys
+    })
+}
+
+/// Applies this revision's upgrades to an already-seeded item, each only
+/// where the admin hasn't changed the thing being upgraded (see the module
+/// docs). Returns whether anything changed.
+async fn upgrade(
+    pool: &Pool,
+    current: &ServiceCatalogItem,
+    item: &SeedItem,
+    created_by: Uuid,
+) -> Result<bool, ApiError> {
+    let mut changed = false;
+    let mut patch = UpdateServiceCatalogItem {
+        name: None,
+        description: None,
+        summary: None,
+        details: None,
+        approval_label: None,
+        target_value: None,
+        target_unit: None,
+        category: None,
+        kind: None,
+        icon: None,
+        sort_order: None,
+        is_active: None,
+    };
+
+    if current.kind == ServiceKind::Request && item.kind != ServiceKind::Request {
+        patch.kind = Some(item.kind);
+    }
+
+    let details = current.details();
+    if let Some(previous) = &item.previous_details
+        && *previous
+            == (SeedDetails {
+                included: details.included.clone(),
+                not_included: details.not_included.clone(),
+                needed: details.needed.clone(),
+            })
+    {
+        patch.details = Some(CatalogItemDetails {
+            included: item.included.clone(),
+            not_included: item.not_included.clone(),
+            needed: item.needed.clone(),
+            keywords: details.keywords,
+        });
+    }
+
+    if patch.kind.is_some() || patch.details.is_some() {
+        catalog::update(pool, current.id, &patch).await?;
+        changed = true;
+    }
+
+    if let Some(checklist) = &item.checklist
+        && checklists::get_for_service(pool, current.id)
+            .await?
+            .is_none()
+    {
+        checklists::replace(pool, current.id, checklist).await?;
+        changed = true;
+    }
+
+    if item.previous_field_keys.is_some()
+        && let Some(definition) =
+            workflow_definitions::get_by_id(pool, current.workflow_definition_id).await?
+        && is_original_seeded_workflow(&definition, item)
+    {
+        let workflow = create_workflow(pool, item, Some(&definition), created_by).await?;
+        catalog::set_workflow_definition(pool, current.id, workflow.id).await?;
+        changed = true;
+    }
+
+    Ok(changed)
+}
+
+/// How many existing seeded items haven't received the current revision's
+/// upgrades yet -- logged at startup so an admin knows "Load starter
+/// catalog" has something to apply.
+pub async fn pending_upgrades(pool: &Pool) -> Result<usize, ApiError> {
+    Ok(catalog::list(pool, true)
+        .await?
+        .iter()
+        .filter(|item| item.slug.is_some() && item.seed_revision < SEED_REVISION)
+        .count())
 }
 
 /// True once every item in the seed file has already been loaded (by
@@ -187,7 +375,7 @@ pub fn seed_item_count() -> usize {
 /// `entry_step_id` is simply the first step actually produced, so this
 /// still does the right thing in the (seed data shouldn't ever produce
 /// this) case of an item with zero questions.
-fn build_graph(pattern: &WorkflowPattern, questions: &[SeedQuestion]) -> WorkflowGraph {
+fn build_graph(pattern: &WorkflowPattern, questions: &[SeedStep]) -> WorkflowGraph {
     let mut steps = Vec::new();
 
     match pattern {
@@ -265,30 +453,33 @@ fn build_graph(pattern: &WorkflowPattern, questions: &[SeedQuestion]) -> Workflo
     }
 }
 
-fn append_questions(steps: &mut Vec<Step>, questions: &[SeedQuestion], next_after: &str) {
+fn append_questions(steps: &mut Vec<Step>, questions: &[SeedStep], next_after: &str) {
     for (i, q) in questions.iter().enumerate() {
         let next = if i + 1 < questions.len() {
             format!("q{}", i + 2)
         } else {
             next_after.to_string()
         };
-        steps.push(Step {
-            id: format!("q{}", i + 1),
-            label: q.label.clone(),
-            kind: StepKind::Question {
-                field_key: q.field_key.clone(),
-                input_type: q.input_type,
-                required: q.required,
-                options: q
-                    .options
-                    .iter()
-                    .map(|o| QuestionOption {
-                        value: o.value.clone(),
-                        label: o.label.clone(),
-                        help_text: None,
-                    })
-                    .collect(),
-                next,
+        let id = format!("q{}", i + 1);
+        steps.push(match q {
+            SeedStep::Question(q) => Step {
+                id,
+                label: q.label.clone(),
+                kind: StepKind::Question {
+                    field_key: q.field_key.clone(),
+                    input_type: q.input_type,
+                    required: q.required,
+                    options: q.options.clone(),
+                    next,
+                },
+            },
+            SeedStep::Group { group, fields } => Step {
+                id,
+                label: group.clone(),
+                kind: StepKind::Group {
+                    fields: fields.clone(),
+                    next,
+                },
             },
         });
     }
@@ -359,6 +550,127 @@ mod tests {
     }
 
     #[test]
+    fn seeded_kinds_and_checklists_match_the_spec() {
+        let items = parse_seed_items();
+        let kind = |slug: &str| items.iter().find(|i| i.slug == slug).unwrap().kind;
+        for slug in [
+            "emergency-account-deactivation",
+            "report-a-security-incident",
+            "report-suspicious-phishing-email",
+        ] {
+            assert_eq!(kind(slug), ServiceKind::Urgent, "{slug}");
+        }
+        for slug in [
+            "password-reset",
+            "mfa-setup-or-reset",
+            "hardware-repair-break-fix",
+            "wireless-account-access",
+            "video-conferencing-setup-or-troubleshooting",
+            "conference-training-room-support",
+            "data-or-file-restore-from-backup",
+            "access-badge-or-key-card-change",
+            "report-an-outage-or-service-problem",
+        ] {
+            assert_eq!(kind(slug), ServiceKind::Troubleshooting, "{slug}");
+        }
+        for slug in [
+            "remote-access-vpn",
+            "telephone-voicemail-configuration-change",
+            "printer-access",
+            "scanner-access",
+            "copier-access",
+            "software-removal-or-uninstall",
+        ] {
+            assert_eq!(kind(slug), ServiceKind::Request, "{slug}");
+        }
+
+        for item in &items {
+            match (&item.checklist, item.kind) {
+                (Some(checklist), ServiceKind::Troubleshooting) => {
+                    crate::self_help::validate_replacement(checklist)
+                        .unwrap_or_else(|e| panic!("{}: {e}", item.slug));
+                    assert!(!checklist.items.is_empty(), "{}", item.slug);
+                    assert!(checklist.items.iter().all(|i| i.required), "{}", item.slug);
+                }
+                (None, ServiceKind::Troubleshooting) => panic!("{} has no checklist", item.slug),
+                (Some(_), _) => panic!("{} has a checklist but isn't troubleshooting", item.slug),
+                (None, _) => {}
+            }
+        }
+    }
+
+    /// Every field's `show_if` must point at a field asked on the same or an
+    /// earlier screen, and every choice field needs options -- either
+    /// mistake would make a seeded form impossible to complete.
+    #[test]
+    fn seeded_forms_are_answerable() {
+        for item in parse_seed_items() {
+            let graph = build_graph(&item.workflow_pattern, &item.questions);
+            let mut asked: Vec<String> = Vec::new();
+            for field in servcat_workflow_engine::labels::graph_fields(&graph) {
+                if let Some(show_if) = &field.show_if {
+                    assert!(
+                        asked.contains(&show_if.field),
+                        "{}: {} depends on unknown field {}",
+                        item.slug,
+                        field.field_key,
+                        show_if.field
+                    );
+                }
+                if field.input_type.has_options() {
+                    assert!(
+                        !field.options.is_empty(),
+                        "{}: {}",
+                        item.slug,
+                        field.field_key
+                    );
+                }
+                assert!(
+                    !asked.contains(&field.field_key),
+                    "{}: duplicate field {}",
+                    item.slug,
+                    field.field_key
+                );
+                asked.push(field.field_key.clone());
+            }
+        }
+    }
+
+    #[test]
+    fn new_employee_form_needs_typing_only_for_names_titles_and_notes() {
+        let item = parse_seed_items()
+            .into_iter()
+            .find(|i| i.slug == "new-employee-account-creation")
+            .unwrap();
+        let graph = build_graph(&item.workflow_pattern, &item.questions);
+        let typed: Vec<String> = servcat_workflow_engine::labels::graph_fields(&graph)
+            .into_iter()
+            .filter(|f| matches!(f.input_type, InputType::Text | InputType::TextArea))
+            .map(|f| f.field_key)
+            .collect();
+        assert_eq!(
+            typed,
+            [
+                "employee_name",
+                "job_title",
+                "department",
+                "manager_name",
+                "mirror_employee",
+                "mobile_number",
+                "door_camera_areas",
+                "notes"
+            ]
+        );
+        // The ticket can route the equipment/phone/door pieces to their teams.
+        let queues: std::collections::HashSet<String> =
+            servcat_workflow_engine::labels::graph_fields(&graph)
+                .into_iter()
+                .filter_map(|f| f.queue)
+                .collect();
+        assert_eq!(queues.len(), 3);
+    }
+
+    #[test]
     fn seed_item_count_matches_the_parsed_file() {
         assert_eq!(seed_item_count(), parse_seed_items().len());
     }
@@ -384,13 +696,13 @@ mod tests {
 
     #[test]
     fn every_workflow_pattern_builds_a_graph_with_a_reachable_entry_step() {
-        let questions = vec![SeedQuestion {
+        let questions = vec![SeedStep::Question(SeedQuestion {
             field_key: "details".to_string(),
             label: "What do you need?".to_string(),
             input_type: InputType::TextArea,
             required: true,
             options: vec![],
-        }];
+        })];
         for pattern in [
             WorkflowPattern::SimpleTicket,
             WorkflowPattern::ManagerApprovalTicket,

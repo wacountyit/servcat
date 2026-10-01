@@ -13,9 +13,10 @@ pub struct LabelledAnswer {
     pub field_key: String,
     pub label: String,
     pub value: String,
-    /// The field's fulfillment queue, set only when the answer is
-    /// affirmative (see `FormField::queue`).
-    pub queue: Option<String>,
+    /// `(queue, task)` pairs this answer routes to other teams: the field's
+    /// own `queue` when the answer is affirmative, plus the `queue` of each
+    /// chosen option (see `FormField::queue`, `QuestionOption::queue`).
+    pub tasks: Vec<(String, String)>,
     /// Set for a `File` answer, so a caller can link to the stored upload.
     pub file: Option<FileAnswer>,
 }
@@ -34,11 +35,12 @@ pub fn labelled_answers(graph: &WorkflowGraph, answers: &Answers) -> Vec<Labelle
             continue;
         };
         seen.push(field.field_key.clone());
+        let display_value = display(&field, value);
         out.push(LabelledAnswer {
             field_key: field.field_key.clone(),
             label: field.label.clone(),
-            value: display(&field, value),
-            queue: field.queue.clone().filter(|_| is_affirmative(value)),
+            tasks: tasks(&field, value, &display_value),
+            value: display_value,
             file: (field.input_type == InputType::File)
                 .then(|| serde_json::from_value(value.clone()).ok())
                 .flatten(),
@@ -51,7 +53,7 @@ pub fn labelled_answers(graph: &WorkflowGraph, answers: &Answers) -> Vec<Labelle
                 field_key: key.clone(),
                 label: key.clone(),
                 value: display_untyped(value, &[]),
-                queue: None,
+                tasks: Vec::new(),
                 file: None,
             });
         }
@@ -105,6 +107,33 @@ pub fn question_as_field(
         file: None,
         queue: None,
     }
+}
+
+fn tasks(field: &FormField, value: &JsonValue, display_value: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(queue) = &field.queue
+        && is_affirmative(value)
+    {
+        let task = if display_value == "Yes" {
+            field.label.clone()
+        } else {
+            format!("{}: {display_value}", field.label)
+        };
+        out.push((queue.clone(), task));
+    }
+    let chosen: Vec<&str> = match value {
+        JsonValue::String(s) => vec![s.as_str()],
+        JsonValue::Array(items) => items.iter().filter_map(JsonValue::as_str).collect(),
+        _ => Vec::new(),
+    };
+    for option in &field.options {
+        if let Some(queue) = &option.queue
+            && chosen.contains(&option.value.as_str())
+        {
+            out.push((queue.clone(), format!("{}: {}", field.label, option.label)));
+        }
+    }
+    out
 }
 
 fn is_affirmative(value: &JsonValue) -> bool {
@@ -168,6 +197,7 @@ mod tests {
             value: value.into(),
             label: label.into(),
             help_text: None,
+            queue: (value == "badge").then(|| "Security & Physical Access".to_string()),
         };
         WorkflowGraph {
             entry_step_id: "name".into(),
@@ -243,26 +273,28 @@ mod tests {
             "legacy_key": 3,
         });
         let lines = labelled_answers(&graph(), answers.as_object().unwrap());
-        let rendered: Vec<(String, String, Option<String>)> = lines
+        type Row = (String, String, Vec<(String, String)>);
+        let rendered: Vec<Row> = lines
             .into_iter()
-            .map(|l| (l.label, l.value, l.queue))
+            .map(|l| (l.label, l.value, l.tasks))
             .collect();
+        let task = |q: &str, t: &str| vec![(q.to_string(), t.to_string())];
         assert_eq!(
             rendered,
             vec![
-                ("Full name".into(), "Ann Example".into(), None),
+                ("Full name".into(), "Ann Example".into(), vec![]),
                 (
                     "Needs desk phone".into(),
                     "Yes".into(),
-                    Some("Telephone & Mobile".into())
+                    task("Telephone & Mobile", "Needs desk phone")
                 ),
-                ("Computer, laptop".into(), "No".into(), None),
+                ("Computer, laptop".into(), "No".into(), vec![]),
                 (
                     "Actions".into(),
                     "Deactivate badge, Forward email".into(),
-                    None
+                    task("Security & Physical Access", "Actions: Deactivate badge")
                 ),
-                ("legacy_key".into(), "3".into(), None),
+                ("legacy_key".into(), "3".into(), vec![]),
             ]
         );
     }

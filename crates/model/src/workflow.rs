@@ -176,6 +176,11 @@ pub struct QuestionOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help_text: Option<String>,
+    /// Like `FormField::queue`, for one option of a `CheckboxGroup` /
+    /// `MultiSelect` / `Select` / `Radio`: routes that option to a queue
+    /// when it's chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
 }
 
 /// One input inside a `StepKind::Group`. Everything past `input_type` is

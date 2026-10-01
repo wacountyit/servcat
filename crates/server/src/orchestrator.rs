@@ -475,8 +475,19 @@ async fn dispatch_ticket(
         ))
     });
 
+    // Tera fails a template on an undefined variable, and an optional
+    // field left blank (or hidden by its `show_if`) isn't stored at all --
+    // so give every field the workflow asks a blank default, rather than
+    // failing dispatch over `{{ answers.notes }}`.
+    let mut template_answers = answers.clone();
+    for field in engine::labels::graph_fields(&definition.graph) {
+        template_answers
+            .entry(field.field_key)
+            .or_insert_with(|| JsonValue::String(String::new()));
+    }
+
     let context = TemplateContext::new(
-        &JsonValue::Object(answers.clone()),
+        &JsonValue::Object(template_answers),
         &requester.email,
         &requester.display_name,
         &instance_id.to_string(),

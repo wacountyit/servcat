@@ -163,6 +163,17 @@ async fn bootstrap_admin(pool: &servcat_db::Pool, config: &AppConfig) -> anyhow:
 /// credentials to create one.
 async fn auto_seed_catalog(pool: &servcat_db::Pool) -> anyhow::Result<()> {
     if !catalog::list(pool, true).await?.is_empty() {
+        // Upgrades to an existing catalog are an explicit admin action,
+        // never applied silently on a redeploy -- just point them out.
+        let pending = catalog_seed::pending_upgrades(pool).await?;
+        if pending > 0 {
+            tracing::info!(
+                pending,
+                "starter catalog items have upgrades available (structured forms, self-help \
+                 checklists) -- an admin can apply them with \"Load starter catalog\" on \
+                 /admin/catalog; items you've customized are left alone"
+            );
+        }
         return Ok(());
     }
     let Some(admin) = users::list(pool, true)
@@ -176,6 +187,7 @@ async fn auto_seed_catalog(pool: &servcat_db::Pool) -> anyhow::Result<()> {
     let summary = catalog_seed::run(pool, admin.id).await?;
     tracing::info!(
         added = summary.added,
+        upgraded = summary.upgraded,
         skipped = summary.skipped,
         "seeded starter IT service catalog"
     );

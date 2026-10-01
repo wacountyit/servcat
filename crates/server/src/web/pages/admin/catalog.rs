@@ -47,6 +47,7 @@ struct CatalogAdminTemplate {
 #[derive(Deserialize)]
 struct ListQuery {
     seed_added: Option<usize>,
+    seed_upgraded: Option<usize>,
     seed_skipped: Option<usize>,
 }
 
@@ -61,8 +62,10 @@ async fn list(
     let definitions = workflow_definitions::list(&state.pool, false).await?;
     let seed_message = match (query.seed_added, query.seed_skipped) {
         (Some(added), Some(skipped)) => Some(format!(
-            "Loaded the starter catalog: added {added} item{}, skipped {skipped} already present.",
-            if added == 1 { "" } else { "s" }
+            "Loaded the starter catalog: added {added} item{}, upgraded {}, skipped {skipped} \
+             already present or customized.",
+            if added == 1 { "" } else { "s" },
+            query.seed_upgraded.unwrap_or(0)
         )),
         _ => None,
     };
@@ -386,8 +389,8 @@ async fn load_starter(
     require_admin(&user)?;
     let summary = crate::catalog_seed::run(&state.pool, user.id).await?;
     Ok(Redirect::to(&format!(
-        "/admin/catalog?seed_added={}&seed_skipped={}",
-        summary.added, summary.skipped
+        "/admin/catalog?seed_added={}&seed_upgraded={}&seed_skipped={}",
+        summary.added, summary.upgraded, summary.skipped
     ))
     .into_response())
 }

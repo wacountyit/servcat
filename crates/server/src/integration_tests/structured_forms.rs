@@ -29,6 +29,7 @@ pub fn needs_group() -> Step {
         value: value.into(),
         label: label.into(),
         help_text: None,
+        queue: None,
     };
     Step {
         id: "needs".into(),

@@ -38,16 +38,10 @@ pub fn build(
 
     // Grouped by queue, in the order each queue first appears.
     let mut tasks: Vec<(String, Vec<String>)> = Vec::new();
-    for answer in &labelled {
-        let Some(queue) = &answer.queue else { continue };
-        let task = if answer.value == "Yes" {
-            answer.label.clone()
-        } else {
-            format!("{}: {}", answer.label, answer.value)
-        };
-        match tasks.iter_mut().find(|(q, _)| q == queue) {
+    for (queue, task) in labelled.iter().flat_map(|a| a.tasks.iter().cloned()) {
+        match tasks.iter_mut().find(|(q, _)| *q == queue) {
             Some((_, list)) => list.push(task),
-            None => tasks.push((queue.clone(), vec![task])),
+            None => tasks.push((queue, vec![task])),
         }
     }
     let task_lines: Vec<String> = tasks

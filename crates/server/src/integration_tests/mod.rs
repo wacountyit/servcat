@@ -14,6 +14,7 @@
 //! that records every payload dispatched to it.
 
 mod harness;
+mod seeding;
 mod self_help_gate;
 mod structured_forms;
 mod ticket_payloads;
