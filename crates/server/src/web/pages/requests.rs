@@ -78,7 +78,8 @@ struct FieldView {
     label: String,
     /// Which markup to render; see `request_detail.html`.
     widget: &'static str,
-    required: bool,
+    /// Add an "(optional)" hint (not required, and not already in the label).
+    show_optional: bool,
     /// The HTML `required` attribute: a browser-side hint only, and left
     /// off a `show_if` follow-up, since without JS it's always shown and
     /// would otherwise block submitting when it doesn't apply.
@@ -218,7 +219,9 @@ fn build_field_views(
                 dom_id,
                 label: field.label.clone(),
                 widget: widget_for(field),
-                required: field.required && field.input_type != InputType::Checkbox,
+                show_optional: !field.required
+                    && field.input_type != InputType::Checkbox
+                    && !super::catalog::mentions_optional(&field.label),
                 native_required: field.required
                     && field.input_type != InputType::Checkbox
                     && show_if_field.is_empty(),

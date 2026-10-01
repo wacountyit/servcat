@@ -89,7 +89,8 @@ operations.
 
 Connectors only register if their env vars are fully present (see
 `.env.example`): `WEBHOOK_URL`, or `JIRA_BASE_URL`/`JIRA_EMAIL`/
-`JIRA_API_TOKEN`, or `GLPI_BASE_URL`/`GLPI_APP_TOKEN`/`GLPI_USER_TOKEN`. A
+`JIRA_API_TOKEN`, or `GLPI_BASE_URL`/`GLPI_APP_TOKEN`/`GLPI_USER_TOKEN`, or
+`FRESHSERVICE_BASE_URL`/`FRESHSERVICE_API_KEY`. A
 workflow whose `target_system` has no matching connector fails ticket
 dispatch with a logged configuration error rather than panicking.
 
@@ -107,7 +108,7 @@ via a session cookie instead, and isn't listed here.
 | --- | --- | --- | --- |
 | GET | `/health` | none | liveness check |
 | GET | `/api/config` | none | org name, seal, `allow_local_signup`, `sso_enabled` |
-| GET | `/uploads/{*path}` | none | serves uploaded org/department seals |
+| GET | `/uploads/{*path}` | none | serves uploaded org/department seals (never `intake/` attachments) |
 | POST | `/api/auth/login` | none | local email/password login |
 | POST | `/api/auth/register` | none | local self-registration, 403 unless `allow_local_signup` |
 | POST | `/api/auth/refresh` | none | rotate a refresh token for a new access/refresh pair |
@@ -132,14 +133,20 @@ via a session cookie instead, and isn't listed here.
 | POST | `/api/admin/settings/logo` | admin | upload the org-wide seal |
 | DELETE | `/api/admin/settings/logo` | admin | remove the org-wide seal |
 | GET/POST | `/api/catalog` | user/admin | list or create catalog items |
-| PATCH | `/api/catalog/{id}` | admin | update a catalog item |
+| PATCH | `/api/catalog/{id}` | admin | update a catalog item (including `kind`: `request`/`troubleshooting`/`urgent`) |
 | POST | `/api/catalog/{id}/deactivate` | admin | deactivate a catalog item |
+| GET | `/api/catalog/{id}/checklist` | user | the item's self-help checklist, whether it gates requests, and your saved progress (records a `viewed` event) |
+| PUT | `/api/catalog/{id}/checklist` | admin | replace the checklist (`intro_text`, `active`, `items`, `bypasses`); bumps its version |
+| POST | `/api/catalog/{id}/checklist/progress` | user | save checked item ids for the current version |
+| GET | `/api/catalog/{id}/checklist/report` | admin | views, completions, submissions, bypasses, deflection rate (`?days=`, default 90) |
 | GET/POST | `/api/workflow-definitions` | admin | list or create workflow definitions |
 | POST | `/api/workflow-definitions/{id}/publish` | admin | publish a definition |
 | POST | `/api/workflow-definitions/{id}/unpublish` | admin | unpublish a definition |
-| GET/POST | `/api/instances` | user | list your instances, or start a new one |
+| GET/POST | `/api/instances` | user | list your instances, or start a new one (`self_help` attestation required for a gated troubleshooting item, else 422) |
 | GET | `/api/instances/{id}` | user | fetch one instance (requester/approver/agent/admin only) |
-| POST | `/api/instances/{id}/answers` | user | submit an answer, advancing the workflow |
+| POST | `/api/instances/{id}/answers` | user | `{field_key, value}` for a question step or `{values: {...}}` for a group step; 422 with `field_errors` on validation failure |
+| POST | `/api/instances/{id}/uploads/{field_key}` | user | attach a file (raw body, optional `X-Filename`) to a `file` field on the current step; submit the returned `upload_id` as its answer |
+| GET | `/api/instances/{id}/files/{upload_id}` | user | download an attachment (requester/agent/admin only) |
 | GET | `/api/approvals` | user | pending approvals assigned to you |
 | POST | `/api/approvals/{id}/decide` | user | approve or reject |
 | GET | `/api/audit-log` | admin | paginated audit trail (`?page=`, `?page_size=`, newest first) |
@@ -256,6 +263,12 @@ hardening checklist. Highlights:
   features come online together once SMTP is configured.
 - **Approver fan-out**: `ApproverResolution::RoleInDepartment` picks the
   first matching active user rather than creating a multi-approver queue.
+- **Child tickets**: "Fulfillment tasks" are labelled lines in one ticket,
+  not separate tickets per queue; the workflow engine dispatches one
+  ticket per `SubmitTicket` step.
+- **Attachments in the target system**: an attached file is linked from
+  the ticket body (served to staff after sign-in), not uploaded to
+  Jira/GLPI/Freshservice as an attachment.
 - **Ticket dispatch retries**: a failed dispatch marks the ticket `failed`
   and the instance `failed`; there's no automatic retry job yet (see
   `tickets_repo::list_pending_dispatch`, which a retry worker would poll).
@@ -273,16 +286,22 @@ Node toolchain -- `cargo build` produces one binary that serves both.
 
 Pages, by role:
 
-- **Everyone**: `/` dashboard, `/catalog` (browse + start a request),
-  `/requests` and `/requests/{id}` (the request wizard -- each
-  `WorkflowDefinition::Question` step renders as one form, submitted one
-  answer at a time, matching how `workflow-engine` actually advances an
-  instance), `/approvals` (decide anything resolved to you, regardless of
-  role -- same as the JSON API).
+- **Everyone**: `/` dashboard, `/catalog` (browse + start a request; a
+  `troubleshooting` item shows a "Before you submit a request" self-help
+  checklist first, and its Request button stays disabled until every
+  required step is checked or a bypass reason is picked -- works without
+  JavaScript, see "Self-help checklists" below),
+  `/requests` and `/requests/{id}` (the request wizard -- each `Question`
+  step renders as one form and each `Group` step as one screen of related
+  fields, matching how `workflow-engine` actually advances an instance),
+  `/approvals` (decide anything resolved to you, regardless of role --
+  same as the JSON API).
 - **Admin** (`/admin/users`, `/admin/departments`, `/admin/catalog`,
   `/admin/workflows`, `/admin/settings`, `/admin/audit-log`): user/
   department/catalog management, org branding/signup toggle, workflow
   definitions, and a paginated, read-only view of `audit_log`.
+  `/admin/catalog/{id}/checklist` sets an item's kind, edits its self-help
+  checklist and bypass options, and shows its deflection report.
   `/admin/workflows`'s "Create a workflow definition" section is a
   drag-and-drop graph builder (`crates/server/static/workflow_builder.js`,
   vanilla JS, no build step, matching the rest of this project) --
@@ -292,6 +311,42 @@ Pages, by role:
   (round-trip preserved, just not buildable from scratch in the UI) --
   use "Advanced: edit as JSON" under the builder for those. Field mapping
   has no visual editor at all, only that same JSON textarea.
+
+### Structured intake forms
+
+A workflow step is either a single `Question` or a `Group` of fields shown
+on one screen. Field types: `text`, `text_area`, `number`, `date`,
+`yes_no`, `checkbox`, `checkbox_group`, `select`, `radio`, `file` (plus the
+older `boolean`/`multi_select`). A field can have `help_text`, a `show_if:
+{field, equals}` condition (follow-ups appear only when relevant, toggled
+live by `static/intake_form.js` and shown with a hint without JS), `file`
+limits (`accept`, `max_bytes`, 10MB ceiling; the type is sniffed from the
+bytes), and a fulfillment `queue` (on the field or on an option). All
+validation runs server-side in `workflow-engine::validate`. Outbound
+tickets list every answer as a labelled line ("Desk phone: Yes"), the
+queued items under "Fulfillment tasks", and the requester's self-help
+attestation -- appended to Jira's `description` (as an Atlassian
+Document), GLPI's `content` / Freshservice's `description` (HTML), or a
+webhook's `description` (text, plus a structured `servcat` copy). A field
+mapping can place this text itself with `{{ ticket_body }}`,
+`{{ answers_text }}` or `{{ self_help_text }}`, in which case it isn't
+appended again.
+
+### Self-help checklists
+
+A catalog item's `kind` is `request` (normal), `troubleshooting` (gated by
+its checklist), or `urgent` (never gated). A gated request can only be
+started with an attestation -- the checklist's current version plus every
+required item id, or one of its bypass reason codes -- checked in
+`server::self_help` for both the web UI and the API; the UI disabling its
+button is a convenience only. Checklist content (items, Markdown "How?"
+help, bypass options) lives in the database and every item edit bumps the
+version. Views, completions, submissions and bypasses are recorded in
+`checklist_event` for the per-item deflection report.
+
+The starter catalog seeds nine troubleshooting items and three urgent ones.
+On an existing install, "Load starter catalog" applies these upgrades once
+per item, skipping anything an admin has changed (see `catalog_seed`).
 
 Since AD-group-to-role mapping isn't implemented, a user's `role` (and
 therefore which admin pages they can reach) is a plain column set by another

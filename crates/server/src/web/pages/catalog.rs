@@ -139,7 +139,9 @@ async fn show(State(state): State<AppState>, WebUser(user): WebUser) -> Result<R
 
 struct QuestionPreview {
     label: String,
-    required: bool,
+    /// Whether to add an "(optional)" hint: not required, and the label
+    /// doesn't already say so (many starter-catalog labels do).
+    show_optional: bool,
     /// Only asked depending on an earlier answer (a `show_if` field).
     conditional: bool,
 }
@@ -159,8 +161,8 @@ fn preview_questions(graph: &WorkflowGraph) -> Vec<QuestionPreview> {
         match &step.kind {
             StepKind::Question { required, next, .. } => {
                 questions.push(QuestionPreview {
+                    show_optional: !*required && !mentions_optional(&step.label),
                     label: step.label.clone(),
-                    required: *required,
                     conditional: false,
                 });
                 current = graph.step(next);
@@ -168,7 +170,9 @@ fn preview_questions(graph: &WorkflowGraph) -> Vec<QuestionPreview> {
             StepKind::Group { fields, next } => {
                 questions.extend(fields.iter().map(|f| QuestionPreview {
                     label: f.label.clone(),
-                    required: f.required && f.input_type != InputType::Checkbox,
+                    show_optional: !f.required
+                        && f.input_type != InputType::Checkbox
+                        && !mentions_optional(&f.label),
                     conditional: f.show_if.is_some(),
                 }));
                 current = graph.step(next);
@@ -177,6 +181,10 @@ fn preview_questions(graph: &WorkflowGraph) -> Vec<QuestionPreview> {
         }
     }
     questions
+}
+
+pub fn mentions_optional(label: &str) -> bool {
+    label.to_lowercase().contains("(optional")
 }
 
 struct ChecklistItemView {

@@ -37,10 +37,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # No database needed: everything under crates/server and crates/db
-      # uses runtime sqlx::query (not the query! macro), and the only tests
-      # that exist today (workflow-engine, connectors::field_mapping) are
-      # pure unit tests. See TESTING.md for what this does and does not cover.
+      # uses runtime sqlx::query (not the query! macro), and the
+      # database-backed tests skip themselves without TEST_DATABASE_URL
+      # (the `integration` job runs them). See TESTING.md.
       - run: cargo test --workspace
+
+  integration:
+    name: cargo test (with MariaDB)
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: testroot
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      # Enables the database-backed tests in crates/server/src/integration_tests.
+      TEST_DATABASE_URL: mysql://root:testroot@127.0.0.1:3306
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p servcat-server
 
   clippy:
     name: cargo clippy

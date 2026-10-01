@@ -26,7 +26,7 @@ crates/
 |-- model/             Shared domain types (User, WorkflowDefinition, ...)
 |-- db/                sqlx/MariaDB pool + migrations + repositories
 |-- workflow-engine/   Pure, synchronous graph interpreter (no I/O)
-|-- connectors/        TicketConnector trait + Jira/GLPI/Webhook + field-mapping templates
+|-- connectors/        TicketConnector trait + Jira/GLPI/Freshservice/Webhook + field-mapping templates
 |-- approvals/         Approver resolution, notification, expiry polling
 `-- server/            Axum API: auth, routes, and the orchestrator that
                         wires the engine to connectors/approvals/db
@@ -52,12 +52,11 @@ crates/
   about the database, HTTP, or connectors, which is what makes
   `crates/workflow-engine/src/lib.rs`'s tests run with no setup at all.
 - **`connectors`**: the `TicketConnector` trait plus one implementation per
-  target system (`jira.rs`, `glpi.rs`, `webhook.rs`) and the field-mapping
-  renderer (`field_mapping.rs`), which renders each target field's Tera
-  template against the collected answers, the requester's profile, and
-  instance metadata. `Freshservice` is a valid `target_system` value in the
-  schema with no connector implemented yet; dispatch to it fails with a
-  logged configuration error.
+  target system (`jira.rs`, `glpi.rs`, `freshservice.rs`, `webhook.rs`), the
+  field-mapping renderer (`field_mapping.rs`), which renders each target
+  field's Tera template against the collected answers, the requester's
+  profile, and instance metadata, and `ticket_body.rs`, which writes the
+  labelled ticket text into each target's body field in its own format.
 - **`approvals`**: resolves an `ApproverResolution` (`Static`,
   `ManagerOfRequester`, `RoleInDepartment`) to a concrete user id, creates
   the `PendingApproval` row, fires a (currently log-only) notification, and
@@ -86,6 +85,13 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0005_audit_log.sql` | `audit_log` | append-only; never updated or deleted by the application |
 | `0006_org_settings.sql` | `org_settings` | singleton (`id = 1`), org display name, seal, `allow_local_signup` |
 | `0007_department_logo.sql` | (alters `departments`) | adds `logo_url`, an optional per-department seal override |
+| `0008`-`0010` | `password_resets`; (alters `org_settings`, `service_catalog_items`) | password reset tokens, display timezone, catalog slugs/details/targets |
+| `0011_service_kind` | (alters `service_catalog_items`) | `kind` (`request`/`troubleshooting`/`urgent`) and `seed_revision` |
+| `0012_self_help_checklists` | `service_checklist`, `service_checklist_item`, `service_checklist_bypass`, `checklist_event`, `checklist_draft`; (alters `workflow_instances`) | the self-help gate, its event log, saved progress, and `self_help_json` (the accepted attestation snapshot) |
+| `0013_intake_uploads` | `intake_uploads` | requester-attached files for `file` fields |
+
+`0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
+revert` works); `0001`-`0010` predate that and are one-way.
 
 `Id = uuid::Uuid` and `Timestamp = chrono::DateTime<Utc>` (see
 `crates/model/src/lib.rs`) everywhere. IDs are stored as `BINARY(16)`, not a
@@ -94,18 +100,25 @@ string, to keep indexes small.
 ## Request lifecycle: submitting a service request
 
 1. `POST /api/instances` starts a `WorkflowInstance` against a published
-   `WorkflowDefinition`, at that definition's entry step.
-2. `POST /api/instances/{id}/answers` hands one answer to
-   `workflow-engine::advance`, which validates it against the current
-   step and returns the next `Outcome`.
+   `WorkflowDefinition`, at that definition's entry step. For a
+   `troubleshooting` item with an active checklist, `server::self_help`
+   first checks the request's attestation (422 if missing, stale, or
+   incomplete) and its snapshot is stored as `self_help_json`.
+2. `POST /api/instances/{id}/answers` hands one answer (a `Question`) or a
+   set of answers (a `Group`) to `workflow-engine::submit_answer` /
+   `submit_group`, which validate them against the current step's fields
+   (`workflow-engine::validate`) and return the next `Outcome`.
 3. `server::orchestrator` acts on that `Outcome`:
    - `AwaitingAnswer`: just persists the new `current_step_id` and merged
      `answers_json`.
    - `AwaitingApproval`: calls into `approvals::create_for_instance`, which
      resolves the approver, writes `pending_approvals`, and notifies.
    - `ReadyToSubmitTicket`: renders the definition's `field_mapping`
-     templates against the collected answers and dispatches to the
-     matching `TicketConnector`, writing the result to `tickets`.
+     templates against the collected answers, appends the labelled
+     answers / fulfillment tasks / self-help attestation
+     (`server::ticket_text`, `connectors::ticket_body`) to the target's
+     body field, and dispatches to the matching `TicketConnector`,
+     writing the result to `tickets`.
    - `Finished`: marks the instance `completed`/`rejected`/`cancelled` and
      sets `completed_at`.
 4. An approval decision (`POST /api/approvals/{id}/decide`) or an expired
@@ -171,6 +184,15 @@ of the old file at the same URL). `routes/uploads.rs` serves them back with
 a small hand-rolled handler rather than `tower_http::services::ServeDir`,
 since this only ever needs to serve the fixed, small set of image files
 this server itself wrote.
+
+Requester attachments for `file` fields (`crates/server/src/intake_files.rs`)
+are different: they're personal data (e.g. an ID photo), written under
+`UPLOADS_DIR/intake/<instance id>/`, typed by sniffing their bytes rather
+than trusting `Content-Type`, recorded in `intake_uploads`, and served only
+through authenticated routes to the requester and agents/admins. The public
+`/uploads` route refuses the `intake/` prefix. An answer references an
+upload by id, and the server fills in its filename/type/size from its own
+row, so a client can't claim another request's file.
 
 ## Deployment topology (Docker)
 

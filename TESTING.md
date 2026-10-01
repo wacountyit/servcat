@@ -2,23 +2,49 @@
 
 ## Automated tests
 
-`cargo test --workspace` runs today without a database:
+`cargo test --workspace` runs without a database:
 
-- `crates/workflow-engine/src/lib.rs`: the graph interpreter's tests
-  (entry step, branch true/false, cycle detection, rejecting an answer for
-  the wrong field).
-- `crates/connectors/src/field_mapping.rs`: the Tera-template field-mapping
-  renderer's tests.
+- `crates/workflow-engine`: the graph interpreter (entry step, branches,
+  cycle detection, wrong field), answer validation for every field type
+  (`validate.rs`: required, options, ISO dates, `show_if`, file type/size
+  limits), and labelled-answer formatting (`labels.rs`).
+- `crates/connectors`: the Tera field-mapping renderer and the per-target
+  ticket body formats (`ticket_body.rs`: Jira ADF, GLPI/Freshservice HTML,
+  webhook text).
+- `crates/server`: the self-help gate decision (`self_help.rs`), ticket
+  text (`ticket_text.rs`), help-text Markdown escaping
+  (`web/markdown.rs`), upload sniffing/filename sanitizing
+  (`intake_files.rs`), and the starter catalog's content (`catalog_seed.rs`:
+  every seeded form answerable, kinds and checklists as specified).
 
-That's the full extent of automated coverage right now. Everything under
-`crates/server` and `crates/db` (routes, auth, SSO, uploads, repositories)
-has no automated tests yet: they need a real MariaDB instance and are
-exercised manually today. If you add integration tests against a real
-database, this section should grow to describe how to point them at one
-(a Docker Compose test service, `sqlx::test`, etc.).
+### Database-backed integration tests
 
-Run `cargo check --workspace` before every change; it's fast and catches
-most mistakes without needing a database at all.
+`crates/server/src/integration_tests/` drives the real router (JSON API and
+the no-JS web UI) against a real MariaDB, with a local mock standing in for
+Jira, GLPI, Freshservice and a webhook receiver. These tests are skipped
+(they pass without doing anything) unless `TEST_DATABASE_URL` points at a
+server they may create and drop `servcat_it_*` databases on:
+
+```
+docker run -d --name servcat-test-db -e MARIADB_ROOT_PASSWORD=testroot \
+    -p 127.0.0.1:33307:3306 mariadb:11
+TEST_DATABASE_URL=mysql://root:testroot@127.0.0.1:33307 cargo test --workspace
+```
+
+They cover: the self-help gate (no attestation, a missing item, a stale
+version, an edited checklist, and an unknown bypass all get 422; a complete
+attestation or a valid bypass gets 200; urgent/request items are never
+gated), the deflection report, group validation and `show_if`, file uploads
+(type sniffing, ownership, no public access), the labelled answers and
+attestation in every connector's dispatched payload, the no-JS checklist
+and intake flows, the admin checklist editor, seeding idempotency and the
+upgrade path for existing installs, and the New Employee form end to end.
+CI runs them in the `integration` job.
+
+Migrations 0011+ are reversible; to check a round trip by hand against a
+scratch database, apply every `*.sql` except `*.down.sql` in order, then the
+`*.down.sql` files in reverse, then the `*.up.sql` files again (or use
+`scripts/migrate.sh revert` / `run`).
 
 ## Manual QA checklist
 
@@ -209,6 +235,33 @@ browser** -- please actually click through this section once.
       as you left it, not a blank canvas.
 - [ ] A fresh (never-submitted) page load shows a small working two-step
       starter example, not an empty canvas.
+
+### Self-help checklists and structured forms
+
+Automated coverage is above; these need a real browser and screen reader:
+
+- [ ] On a troubleshooting item (e.g. Password Reset), Request is disabled
+      with "Complete all steps above to continue"; checking boxes updates
+      "N of M done" and a screen reader announces it (aria-live); the
+      button enables once every required step is checked; a refresh keeps
+      the checks.
+- [ ] Every checkbox, "How?" toggle, "None of these apply to me", and
+      bypass button is reachable and operable with the keyboard alone.
+- [ ] With JavaScript disabled: "Save my progress" re-renders the page with
+      Request enabled, and Request then starts the request.
+- [ ] On the New Employee form, "Employee's mobile phone number" appears
+      only after answering Yes (with JS), or is shown with an "Only needed
+      if..." hint (without JS); a missing answer shows the error summary,
+      which takes focus, with links to each field.
+- [ ] The ID photo upload rejects a non-image renamed to `.jpg`, and the
+      attached photo opens from "Submitted answers" for the requester and
+      an agent, but not for another requester or at `/uploads/intake/...`.
+- [ ] On an existing install, "Load starter catalog" reports upgraded
+      items, and an item you'd edited (its kind, copy, or checklist) is
+      left as you had it.
+- [ ] A dispatched ticket in your real Jira/GLPI/Freshservice shows the
+      "Request details", "Fulfillment tasks", and "Self-help steps
+      confirmed by requester" sections readably.
 
 ### Approval notifications
 

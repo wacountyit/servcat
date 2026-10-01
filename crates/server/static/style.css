@@ -34,6 +34,13 @@
 
 * { box-sizing: border-box; }
 
+/* The `hidden` attribute is how every script here shows and hides things
+   (catalog search, the self-help panel, show_if follow-ups), but the
+   browser's own `[hidden] { display: none }` loses to any author rule that
+   sets `display` -- e.g. `.catalog-card` or `button.secondary` -- so
+   restate it with the priority it's meant to have. */
+[hidden] { display: none !important; }
+
 html { -webkit-text-size-adjust: 100%; }
 
 body {

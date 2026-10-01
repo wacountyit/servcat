@@ -103,7 +103,7 @@
     <p class="hint">After you click Request, you'll fill this in one step at a time.</p>
     <ul>
       {% for question in questions %}
-      <li>{{ question.label }}{% if question.conditional %} <span class="hint">(if applicable)</span>{% else if !question.required %} <span class="hint">(optional)</span>{% endif %}</li>
+      <li>{{ question.label }}{% if question.conditional %} <span class="hint">(if applicable)</span>{% else if question.show_optional %} <span class="hint">(optional)</span>{% endif %}</li>
       {% endfor %}
     </ul>
     {% endif %}

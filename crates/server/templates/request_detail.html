@@ -26,7 +26,7 @@
          {% if !f.show_if_field.is_empty() %}data-show-if-field="{{ f.show_if_field }}" data-show-if-equals="{{ f.show_if_equals }}"{% endif %}>
       {% if f.is_fieldset() %}
       <fieldset id="{{ f.dom_id }}" aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error">
-        <legend class="field-label">{{ f.label }}{% if !f.required %} <span class="hint">(optional)</span>{% endif %}</legend>
+        <legend class="field-label">{{ f.label }}{% if f.show_optional %} <span class="hint">(optional)</span>{% endif %}</legend>
         {% if f.widget == "yes_no" %}
         <div class="choice-row">
           <label class="choice"><input type="radio" name="{{ f.key }}" value="true" {% if f.yes %}checked{% endif %} {% if f.native_required %}required{% endif %}> Yes</label>
@@ -49,7 +49,7 @@
         <span>{{ f.label }}</span>
       </label>
       {% else %}
-      <label class="field-label" for="{{ f.dom_id }}">{{ f.label }}{% if !f.required %} <span class="hint">(optional)</span>{% endif %}</label>
+      <label class="field-label" for="{{ f.dom_id }}">{{ f.label }}{% if f.show_optional %} <span class="hint">(optional)</span>{% endif %}</label>
       {% if f.widget == "textarea" %}
       <textarea id="{{ f.dom_id }}" name="{{ f.key }}" rows="4" {% if f.native_required %}required{% endif %}
                 aria-describedby="{{ f.dom_id }}-hint {{ f.dom_id }}-error" {% if f.error.is_some() %}aria-invalid="true"{% endif %}>{{ f.value }}</textarea>

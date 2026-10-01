@@ -8,6 +8,28 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- Structured intake forms: `Group` workflow steps (several fields on one
+  screen) and new field types (`yes_no`, `checkbox`, `checkbox_group`,
+  `radio`, `file`), `show_if` follow-up fields, per-field help, file type/
+  size limits, and fulfillment queues. Answers are validated server-side
+  (422 with per-field errors) and every outbound ticket lists them as
+  labelled lines plus "Fulfillment tasks", in each target's body format.
+- Self-help gate: catalog item `kind` (`request`/`troubleshooting`/
+  `urgent`), DB-backed checklists with bypass reasons, a "Before you submit
+  a request" panel that works without JavaScript, server-side attestation
+  enforcement (422) shared by the web UI and `POST /api/instances`, the
+  attestation in the ticket body, an admin editor at
+  `/admin/catalog/{id}/checklist`, and a per-item deflection report.
+- Requester file attachments (e.g. a new hire's ID photo), stored outside
+  the public uploads path and served only to the requester and staff.
+- Freshservice connector (`FRESHSERVICE_BASE_URL`/`FRESHSERVICE_API_KEY`).
+- Starter catalog revision 2: a structured New Employee Account Creation
+  form modeled on HR's new-hire form, checkbox/radio/date conversions for
+  other items, three urgent and nine troubleshooting items with seeded
+  checklists, applied to existing installs once and only where untouched.
+- Migrations 0011-0013, reversible.
+- Database-backed integration tests (`TEST_DATABASE_URL`, see TESTING.md).
+
 - Workflow engine (`workflow-engine`): a pure graph interpreter over
   admin-authored `WorkflowDefinition`s (`Question`, `Branch`,
   `WaitForApproval`, `SubmitTicket`, `End` steps).
@@ -98,6 +120,10 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   submitted instead of discarding it.
 
 ### Fixed
+
+- Catalog search/category filtering never worked: `catalog_search.js` was
+  never served, and `[hidden]` lost to rules that set `display`, so cards
+  couldn't be hidden anyway.
 
 - The workflow graph builder's step cards were absolutely positioned on a
   fixed-height canvas, so they could overflow their container and overlap
