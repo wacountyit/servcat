@@ -86,6 +86,14 @@ pub enum StepKind {
         options: Vec<QuestionOption>,
         next: String,
     },
+    /// Collects several answers on one screen (e.g. a set of yes/no
+    /// questions, or a `CheckboxGroup` plus its follow-ups) and stores each
+    /// under its own `field_key`. Every field is validated together, so a
+    /// `show_if` can refer to another field in the same group.
+    Group {
+        fields: Vec<FormField>,
+        next: String,
+    },
     /// Pure control-flow node: evaluates `condition` against the instance's
     /// answers so far and branches without collecting new input.
     Branch {
@@ -117,22 +125,146 @@ pub enum EndOutcome {
     Cancelled,
 }
 
+/// The answer shape each input type produces (see the workflow-engine
+/// crate's `validate` module for the authoritative rules):
+///
+/// - `Text`/`TextArea`/`Date` (`YYYY-MM-DD`): a string
+/// - `Number`: a number
+/// - `Boolean`/`YesNo`/`Checkbox`: a bool
+/// - `Select`/`Radio`: one option `value` string
+/// - `MultiSelect`/`CheckboxGroup`: an array of option `value` strings
+/// - `File`: an object describing a stored upload (`FileAnswer`)
+///
+/// `Boolean`/`MultiSelect` predate `YesNo`/`CheckboxGroup` and differ only
+/// in how the web UI renders them (a dropdown and a free-text list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputType {
     Text,
+    #[serde(alias = "textarea")]
     TextArea,
     Number,
     Boolean,
     Select,
     MultiSelect,
     Date,
+    YesNo,
+    /// A single on/off checkbox. Unchecked is `false`, not missing, so
+    /// `required` has no effect on it.
+    Checkbox,
+    CheckboxGroup,
+    Radio,
+    File,
+}
+
+impl InputType {
+    /// Choice inputs whose answers must be one of the field's `options`.
+    pub fn has_options(&self) -> bool {
+        matches!(
+            self,
+            InputType::Select
+                | InputType::Radio
+                | InputType::MultiSelect
+                | InputType::CheckboxGroup
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuestionOption {
     pub value: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help_text: Option<String>,
+}
+
+/// One input inside a `StepKind::Group`. Everything past `input_type` is
+/// optional and skipped when serializing an unset value, so a graph that
+/// doesn't use a feature serializes exactly as it did before that feature
+/// existed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormField {
+    pub field_key: String,
+    pub label: String,
+    pub input_type: InputType,
+    #[serde(default = "default_required")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<QuestionOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help_text: Option<String>,
+    /// Only shown, validated, and stored when this condition holds. A
+    /// hidden field's submitted value is discarded rather than stored, and
+    /// `required` doesn't apply to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_if: Option<ShowIf>,
+    /// Limits for a `File` field; `FileConstraints::default()` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileConstraints>,
+    /// Fulfillment queue to route this line item to (e.g. "Telephone &
+    /// Mobile") when the answer is affirmative -- a yes/checked bool, a
+    /// non-empty selection, or any text. The ticket body lists these under
+    /// "Fulfillment tasks" so one request can name the separate pieces of
+    /// work it needs from different teams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+}
+
+fn default_required() -> bool {
+    true
+}
+
+/// `{ "field": "mobile_provided", "equals": true }`. Holds when the
+/// answer to `field` equals `equals`, or, for an array answer (a
+/// `CheckboxGroup`), when it contains `equals`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShowIf {
+    pub field: String,
+    pub equals: JsonValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileConstraints {
+    #[serde(default = "default_file_accept")]
+    pub accept: Vec<String>,
+    #[serde(default = "default_file_max_bytes")]
+    pub max_bytes: u64,
+}
+
+impl Default for FileConstraints {
+    fn default() -> Self {
+        Self {
+            accept: default_file_accept(),
+            max_bytes: default_file_max_bytes(),
+        }
+    }
+}
+
+fn default_file_accept() -> Vec<String> {
+    vec![
+        "image/png".to_string(),
+        "image/jpeg".to_string(),
+        "image/webp".to_string(),
+    ]
+}
+
+/// Server-wide ceiling, enforced on the upload itself before a field's own
+/// `max_bytes` is checked. A field may set a lower limit, never a higher
+/// one.
+pub const MAX_INTAKE_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
+
+fn default_file_max_bytes() -> u64 {
+    MAX_INTAKE_UPLOAD_BYTES
+}
+
+/// The stored answer for a `File` field. Always filled in by the server
+/// from its own `intake_uploads` row, never taken from the client as-is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAnswer {
+    pub upload_id: Id,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: u64,
 }
 
 /// Who must act on a `WaitForApproval` step.

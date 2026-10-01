@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::{DbError, Pool};
 
-const SELECT: &str = "SELECT id, slug, name, description, summary, details_json, approval_label, \
-     target_value, target_unit, category, icon, sort_order, workflow_definition_id, is_active, \
-     created_by, created_at, updated_at FROM service_catalog_items";
+const SELECT: &str = "SELECT id, slug, seed_revision, name, description, summary, details_json, \
+     approval_label, target_value, target_unit, category, kind, icon, sort_order, \
+     workflow_definition_id, is_active, created_by, created_at, updated_at FROM service_catalog_items";
 
 pub async fn create(
     pool: &Pool,
@@ -17,8 +17,8 @@ pub async fn create(
     sqlx::query(
         "INSERT INTO service_catalog_items \
          (id, slug, name, description, summary, details_json, approval_label, target_value, \
-          target_unit, category, icon, sort_order, workflow_definition_id, created_by) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          target_unit, category, kind, icon, sort_order, workflow_definition_id, created_by) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(&new.slug)
@@ -30,6 +30,7 @@ pub async fn create(
     .bind(new.target_value)
     .bind(new.target_unit)
     .bind(&new.category)
+    .bind(new.kind)
     .bind(&new.icon)
     .bind(new.sort_order)
     .bind(new.workflow_definition_id)
@@ -91,6 +92,7 @@ pub async fn update(
             target_value = COALESCE(?, target_value), \
             target_unit = COALESCE(?, target_unit), \
             category = COALESCE(?, category), \
+            kind = COALESCE(?, kind), \
             icon = COALESCE(?, icon), \
             sort_order = COALESCE(?, sort_order), \
             is_active = COALESCE(?, is_active) \
@@ -104,6 +106,7 @@ pub async fn update(
     .bind(patch.target_value)
     .bind(patch.target_unit)
     .bind(&patch.category)
+    .bind(patch.kind)
     .bind(&patch.icon)
     .bind(patch.sort_order)
     .bind(patch.is_active)
@@ -120,6 +123,33 @@ pub async fn update(
 /// request against it.
 pub async fn deactivate(pool: &Pool, id: Uuid) -> Result<(), DbError> {
     sqlx::query("UPDATE service_catalog_items SET is_active = FALSE WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Records that the starter-catalog seed's upgrades up to `revision` have
+/// been applied to this item (see the server crate's `catalog_seed`).
+pub async fn set_seed_revision(pool: &Pool, id: Uuid, revision: i32) -> Result<(), DbError> {
+    sqlx::query("UPDATE service_catalog_items SET seed_revision = ? WHERE id = ?")
+        .bind(revision)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Repoints an item at a different workflow definition. In-flight
+/// instances are unaffected: each references its own
+/// `workflow_definition_id` directly, not the item's current one.
+pub async fn set_workflow_definition(
+    pool: &Pool,
+    id: Uuid,
+    workflow_definition_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE service_catalog_items SET workflow_definition_id = ? WHERE id = ?")
+        .bind(workflow_definition_id)
         .bind(id)
         .execute(pool)
         .await?;

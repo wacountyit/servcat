@@ -154,6 +154,7 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
                 target_value: Some(item.target_value),
                 target_unit: Some(item.target_unit),
                 category: Some(item.category.clone()),
+                kind: Default::default(),
                 icon: Some(item.icon.clone()),
                 sort_order: index as i32,
                 workflow_definition_id: workflow.id,
@@ -284,6 +285,7 @@ fn append_questions(steps: &mut Vec<Step>, questions: &[SeedQuestion], next_afte
                     .map(|o| QuestionOption {
                         value: o.value.clone(),
                         label: o.label.clone(),
+                        help_text: None,
                     })
                     .collect(),
                 next,

@@ -34,6 +34,8 @@
           </select>
         {% when InputType::MultiSelect %}
           <input type="text" name="value" placeholder="comma-separated values">
+        {% else %}
+          <input type="text" name="value" {% if q.required %}required{% endif %}>
       {% endmatch %}
     </label>
     <button type="submit" class="primary">Submit</button>

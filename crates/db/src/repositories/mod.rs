@@ -1,8 +1,10 @@
 pub mod approvals;
 pub mod audit;
 pub mod catalog;
+pub mod checklists;
 pub mod departments;
 pub mod instances;
+pub mod intake_uploads;
 pub mod org_settings;
 pub mod tickets;
 pub mod users;

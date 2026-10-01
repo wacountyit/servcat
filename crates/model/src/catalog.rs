@@ -38,6 +38,44 @@ impl TargetUnit {
     }
 }
 
+/// How requesting a catalog item is gated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceKind {
+    /// Normal flow, no gate.
+    #[default]
+    Request,
+    /// Gated by the item's self-help checklist (see `ServiceChecklist`):
+    /// a request can't be started until the requester attests to every
+    /// required step, or picks one of the checklist's bypass reasons.
+    Troubleshooting,
+    /// Never gated, even if a checklist exists, since a delay could cause
+    /// harm (e.g. reporting a security incident).
+    Urgent,
+}
+
+sql_string_enum!(ServiceKind {
+    Request => "request",
+    Troubleshooting => "troubleshooting",
+    Urgent => "urgent",
+});
+
+impl ServiceKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ServiceKind::Request => "Request",
+            ServiceKind::Troubleshooting => "Troubleshooting (self-help first)",
+            ServiceKind::Urgent => "Urgent (never gated)",
+        }
+    }
+
+    pub const ALL: [ServiceKind; 3] = [
+        ServiceKind::Request,
+        ServiceKind::Troubleshooting,
+        ServiceKind::Urgent,
+    ];
+}
+
 /// Structured content for a catalog item beyond its `description` --
 /// stored as `details_json`, parsed the same way `workflow_definitions`
 /// already parses `definition_json`/`field_mapping_json` into typed Rust
@@ -72,6 +110,10 @@ pub struct ServiceCatalogItem {
     /// hand through the UI, which was never seeded from a file and has no
     /// reason to need one.
     pub slug: Option<String>,
+    /// Starter-catalog seed revision whose upgrades have been applied to
+    /// this item (see the server crate's `catalog_seed`); 0 for an item
+    /// created by hand.
+    pub seed_revision: i32,
     pub name: String,
     pub description: Option<String>,
     /// One sentence for the catalog card; `description` is the longer,
@@ -88,6 +130,7 @@ pub struct ServiceCatalogItem {
     pub target_value: Option<i32>,
     pub target_unit: Option<TargetUnit>,
     pub category: Option<String>,
+    pub kind: ServiceKind,
     pub icon: Option<String>,
     /// Lower sorts first within a category; ties break on `name`.
     pub sort_order: i32,
@@ -132,6 +175,8 @@ pub struct NewServiceCatalogItem {
     pub target_value: Option<i32>,
     pub target_unit: Option<TargetUnit>,
     pub category: Option<String>,
+    #[serde(default)]
+    pub kind: ServiceKind,
     pub icon: Option<String>,
     #[serde(default)]
     pub sort_order: i32,
@@ -148,6 +193,8 @@ pub struct UpdateServiceCatalogItem {
     pub target_value: Option<i32>,
     pub target_unit: Option<TargetUnit>,
     pub category: Option<String>,
+    #[serde(default)]
+    pub kind: Option<ServiceKind>,
     pub icon: Option<String>,
     pub sort_order: Option<i32>,
     pub is_active: Option<bool>,
@@ -189,6 +236,7 @@ mod tests {
         ServiceCatalogItem {
             id: uuid::Uuid::nil(),
             slug: None,
+            seed_revision: 0,
             name: "Test item".to_string(),
             description: None,
             summary: None,
@@ -197,6 +245,7 @@ mod tests {
             target_value,
             target_unit,
             category: None,
+            kind: ServiceKind::Request,
             icon: None,
             sort_order: 0,
             workflow_definition_id: uuid::Uuid::nil(),

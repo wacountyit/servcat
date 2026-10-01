@@ -5,7 +5,8 @@ use uuid::Uuid;
 use crate::{DbError, Pool};
 
 const SELECT: &str = "SELECT id, workflow_definition_id, catalog_item_id, requester_user_id, status, \
-     current_step_id, answers_json, created_at, updated_at, completed_at FROM workflow_instances";
+     current_step_id, answers_json, self_help_json, created_at, updated_at, completed_at \
+     FROM workflow_instances";
 
 pub async fn create(
     pool: &Pool,
@@ -13,18 +14,21 @@ pub async fn create(
     catalog_item_id: Uuid,
     requester_user_id: Uuid,
     entry_step_id: &str,
+    self_help_json: Option<&JsonValue>,
 ) -> Result<WorkflowInstance, DbError> {
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO workflow_instances \
-         (id, workflow_definition_id, catalog_item_id, requester_user_id, current_step_id, answers_json) \
-         VALUES (?, ?, ?, ?, ?, JSON_OBJECT())",
+         (id, workflow_definition_id, catalog_item_id, requester_user_id, current_step_id, \
+          answers_json, self_help_json) \
+         VALUES (?, ?, ?, ?, ?, JSON_OBJECT(), ?)",
     )
     .bind(id)
     .bind(workflow_definition_id)
     .bind(catalog_item_id)
     .bind(requester_user_id)
     .bind(entry_step_id)
+    .bind(self_help_json)
     .execute(pool)
     .await?;
 

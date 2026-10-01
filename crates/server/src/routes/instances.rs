@@ -68,8 +68,13 @@ async fn submit_answer(
         notifier: state.notifier.as_ref(),
         connectors: &state.connectors,
     };
-    let instance =
-        orchestrator::submit_answer(&deps, id, &auth_user.0, &answer.field_key, answer.value)
-            .await?;
+    let instance = match answer {
+        SubmitAnswer::Single { field_key, value } => {
+            orchestrator::submit_answer(&deps, id, &auth_user.0, &field_key, value).await?
+        }
+        SubmitAnswer::Group { values } => {
+            orchestrator::submit_group(&deps, id, &auth_user.0, values).await?
+        }
+    };
     Ok(Json(instance))
 }

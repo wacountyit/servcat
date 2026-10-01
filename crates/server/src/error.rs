@@ -27,6 +27,15 @@ pub enum ApiError {
     #[error("{0}")]
     Conflict(String),
 
+    /// 422: well-formed, but the content was rejected -- a failed field
+    /// validation (with per-field messages) or a missing/stale self-help
+    /// attestation.
+    #[error("{message}")]
+    Unprocessable {
+        message: String,
+        field_errors: Vec<servcat_workflow_engine::FieldError>,
+    },
+
     #[error("internal error")]
     Internal,
 }
@@ -39,6 +48,7 @@ impl ApiError {
             ApiError::Forbidden => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -49,6 +59,19 @@ impl IntoResponse for ApiError {
         let status = self.status();
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %self, "internal error");
+        }
+        if let ApiError::Unprocessable { field_errors, .. } = &self
+            && !field_errors.is_empty()
+        {
+            let by_field: serde_json::Map<String, serde_json::Value> = field_errors
+                .iter()
+                .map(|e| (e.field_key.clone(), json!(e.message)))
+                .collect();
+            return (
+                status,
+                Json(json!({ "error": self.to_string(), "field_errors": by_field })),
+            )
+                .into_response();
         }
         (status, Json(json!({ "error": self.to_string() }))).into_response()
     }
@@ -95,6 +118,10 @@ impl From<servcat_workflow_engine::EngineError> for ApiError {
         use servcat_workflow_engine::EngineError as E;
         match err {
             E::UnexpectedField { .. } => ApiError::BadRequest(err.to_string()),
+            E::InvalidAnswers(field_errors) => ApiError::Unprocessable {
+                message: "some answers need fixing before this request can continue".into(),
+                field_errors,
+            },
             E::WrongStepKind { .. } => ApiError::Conflict(
                 "this request is not currently waiting on that kind of input".into(),
             ),

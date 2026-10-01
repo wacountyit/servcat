@@ -47,6 +47,9 @@ pub struct WorkflowInstance {
     pub status: InstanceStatus,
     pub current_step_id: String,
     pub answers_json: JsonValue,
+    /// The accepted self-help attestation (a `SelfHelpRecord`), for a
+    /// request started against a gated `troubleshooting` item.
+    pub self_help_json: Option<JsonValue>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub completed_at: Option<Timestamp>,
@@ -55,11 +58,22 @@ pub struct WorkflowInstance {
 #[derive(Debug, Clone, Deserialize)]
 pub struct StartWorkflowInstance {
     pub catalog_item_id: Id,
+    /// Required for a gated `troubleshooting` item (the server rejects the
+    /// start with 422 without a valid one); ignored otherwise.
+    #[serde(default)]
+    pub self_help: Option<crate::SelfHelpAttestation>,
 }
 
-/// One answer submitted for the instance's current `Question` step.
+/// Answer(s) for the instance's current step: `{field_key, value}` for a
+/// `Question` step, `{values: {field_key: value, ...}}` for a `Group`.
 #[derive(Debug, Clone, Deserialize)]
-pub struct SubmitAnswer {
-    pub field_key: String,
-    pub value: JsonValue,
+#[serde(untagged)]
+pub enum SubmitAnswer {
+    Single {
+        field_key: String,
+        value: JsonValue,
+    },
+    Group {
+        values: serde_json::Map<String, JsonValue>,
+    },
 }

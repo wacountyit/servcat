@@ -8,10 +8,13 @@ use servcat_approvals::ApprovalNotifier;
 use servcat_connectors::{TemplateContext, render_field_mapping};
 use servcat_db::{
     Pool,
-    repositories::{catalog, instances, tickets as tickets_repo, users, workflow_definitions},
+    repositories::{
+        catalog, instances, intake_uploads, tickets as tickets_repo, users, workflow_definitions,
+    },
 };
 use servcat_model::{
-    ApprovalDecision, EndOutcome, InstanceStatus, User, WorkflowDefinition, WorkflowInstance,
+    ApprovalDecision, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus, StepKind, User,
+    WorkflowDefinition, WorkflowInstance,
 };
 use servcat_workflow_engine::{self as engine, Outcome};
 use uuid::Uuid;
@@ -49,8 +52,15 @@ pub async fn start_instance(
         .ok_or(ApiError::Internal)?;
 
     let (step_id, outcome) = engine::start(&definition.graph)?;
-    let instance =
-        instances::create(deps.pool, definition.id, item.id, requester.id, &step_id).await?;
+    let instance = instances::create(
+        deps.pool,
+        definition.id,
+        item.id,
+        requester.id,
+        &step_id,
+        None,
+    )
+    .await?;
 
     apply_outcome(
         deps,
@@ -64,13 +74,13 @@ pub async fn start_instance(
     .await
 }
 
-pub async fn submit_answer(
+/// The instance and its definition, if `requester` may answer it right
+/// now -- shared by `submit_answer` and `submit_group`.
+async fn load_for_input(
     deps: &Deps<'_>,
     instance_id: Uuid,
     requester: &User,
-    field_key: &str,
-    value: JsonValue,
-) -> Result<WorkflowInstance, ApiError> {
+) -> Result<(WorkflowInstance, WorkflowDefinition), ApiError> {
     let instance = instances::get_by_id(deps.pool, instance_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
@@ -86,6 +96,28 @@ pub async fn submit_answer(
     let definition = workflow_definitions::get_by_id(deps.pool, instance.workflow_definition_id)
         .await?
         .ok_or(ApiError::Internal)?;
+    Ok((instance, definition))
+}
+
+pub async fn submit_answer(
+    deps: &Deps<'_>,
+    instance_id: Uuid,
+    requester: &User,
+    field_key: &str,
+    value: JsonValue,
+) -> Result<WorkflowInstance, ApiError> {
+    let (instance, definition) = load_for_input(deps, instance_id, requester).await?;
+
+    let mut submitted = Map::new();
+    submitted.insert(field_key.to_string(), value);
+    let mut submitted = resolve_file_answers(
+        deps.pool,
+        instance.id,
+        &current_fields(&definition, &instance.current_step_id),
+        submitted,
+    )
+    .await?;
+    let value = submitted.remove(field_key).unwrap_or(JsonValue::Null);
 
     let mut answers = answers_map(&instance.answers_json);
     let (step_id, outcome) = engine::submit_answer(
@@ -106,6 +138,122 @@ pub async fn submit_answer(
         outcome,
     )
     .await
+}
+
+pub async fn submit_group(
+    deps: &Deps<'_>,
+    instance_id: Uuid,
+    requester: &User,
+    values: Map<String, JsonValue>,
+) -> Result<WorkflowInstance, ApiError> {
+    let (instance, definition) = load_for_input(deps, instance_id, requester).await?;
+
+    let values = resolve_file_answers(
+        deps.pool,
+        instance.id,
+        &current_fields(&definition, &instance.current_step_id),
+        values,
+    )
+    .await?;
+
+    let mut answers = answers_map(&instance.answers_json);
+    let (step_id, outcome) = engine::submit_group(
+        &definition.graph,
+        &instance.current_step_id,
+        &mut answers,
+        &values,
+    )?;
+
+    apply_outcome(
+        deps,
+        &definition,
+        instance.id,
+        requester.id,
+        answers,
+        step_id,
+        outcome,
+    )
+    .await
+}
+
+/// The fields the instance's current step asks for (one for a `Question`,
+/// several for a `Group`, none otherwise).
+pub fn current_fields(definition: &WorkflowDefinition, step_id: &str) -> Vec<FormField> {
+    match definition.graph.step(step_id).map(|s| (&s.label, &s.kind)) {
+        Some((
+            label,
+            StepKind::Question {
+                field_key,
+                input_type,
+                required,
+                options,
+                ..
+            },
+        )) => vec![engine::labels::question_as_field(
+            field_key,
+            label,
+            *input_type,
+            *required,
+            options,
+        )],
+        Some((_, StepKind::Group { fields, .. })) => fields.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// Replaces each `File` field's submitted value -- an upload id, as a bare
+/// string or `{"upload_id": ...}` -- with the `FileAnswer` built from that
+/// upload's own `intake_uploads` row. The client never gets to assert a
+/// file's name, type, or size, and can only reference an upload made for
+/// this same instance and field.
+async fn resolve_file_answers(
+    pool: &servcat_db::Pool,
+    instance_id: Uuid,
+    fields: &[FormField],
+    mut values: Map<String, JsonValue>,
+) -> Result<Map<String, JsonValue>, ApiError> {
+    for field in fields.iter().filter(|f| f.input_type == InputType::File) {
+        let Some(raw) = values.get(&field.field_key) else {
+            continue;
+        };
+        let upload_id = match raw {
+            JsonValue::String(s) if s.is_empty() => None,
+            JsonValue::String(s) => Some(s.as_str()),
+            JsonValue::Object(obj) => obj.get("upload_id").and_then(JsonValue::as_str),
+            _ => None,
+        };
+        let resolved = match upload_id.map(Uuid::parse_str) {
+            None => JsonValue::Null,
+            Some(Ok(id)) => match intake_uploads::get_by_id(pool, id).await? {
+                Some(upload)
+                    if upload.workflow_instance_id == instance_id
+                        && upload.field_key == field.field_key =>
+                {
+                    serde_json::to_value(FileAnswer {
+                        upload_id: upload.id,
+                        filename: upload.original_filename,
+                        content_type: upload.content_type,
+                        size_bytes: upload.size_bytes.max(0) as u64,
+                    })
+                    .expect("FileAnswer always serializes")
+                }
+                _ => return Err(unknown_upload(&field.field_key)),
+            },
+            Some(Err(_)) => return Err(unknown_upload(&field.field_key)),
+        };
+        values.insert(field.field_key.clone(), resolved);
+    }
+    Ok(values)
+}
+
+fn unknown_upload(field_key: &str) -> ApiError {
+    ApiError::Unprocessable {
+        message: "some answers need fixing before this request can continue".into(),
+        field_errors: vec![engine::FieldError {
+            field_key: field_key.to_string(),
+            message: "refers to a file that wasn't uploaded for this request".into(),
+        }],
+    }
 }
 
 /// Shared by the approvals API route (a human decides) and the expiry
@@ -153,7 +301,7 @@ async fn apply_outcome(
 ) -> Result<WorkflowInstance, ApiError> {
     loop {
         match outcome {
-            Outcome::AwaitingAnswer { .. } => {
+            Outcome::AwaitingAnswer { .. } | Outcome::AwaitingAnswers { .. } => {
                 return instances::save_progress(
                     deps.pool,
                     instance_id,

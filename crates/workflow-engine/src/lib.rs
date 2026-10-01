@@ -8,7 +8,8 @@
 //! Typical call sequence from the server:
 //!
 //! 1. `start(graph)` when a requester picks a catalog item.
-//! 2. `submit_answer(...)` each time they answer the current `Question`.
+//! 2. `submit_answer(...)` each time they answer the current `Question`, or
+//!    `submit_group(...)` for a `Group` step's several answers at once.
 //! 3. `resume_after_approval(...)` when an approver decides a
 //!    `WaitForApproval` step, or `resume_after_ticket_dispatch(...)` once a
 //!    connector finishes a `SubmitTicket` step's dispatch.
@@ -16,10 +17,15 @@
 //! Each call returns the instance's new `current_step_id` plus an `Outcome`
 //! describing what the caller must now do or wait for.
 
+pub mod labels;
+pub mod validate;
+
 use serde_json::{Map, Value as JsonValue};
 use servcat_model::{
     ApprovalDecision, ApproverResolution, Condition, EndOutcome, Step, StepKind, WorkflowGraph,
 };
+
+pub use validate::FieldError;
 
 pub type Answers = Map<String, JsonValue>;
 
@@ -44,6 +50,9 @@ pub enum EngineError {
         actual_field_key: String,
     },
 
+    #[error("{} answer(s) failed validation", .0.len())]
+    InvalidAnswers(Vec<FieldError>),
+
     #[error("workflow graph has no entry step")]
     EmptyGraph,
 
@@ -60,6 +69,9 @@ pub enum Outcome {
     /// Render the current step's question to the requester and wait for
     /// `submit_answer`.
     AwaitingAnswer { field_key: String },
+    /// Render the current `Group` step's fields together and wait for
+    /// `submit_group`.
+    AwaitingAnswers { field_keys: Vec<String> },
     /// Resolve `resolution` to a concrete approver (see the `approvals`
     /// crate) and create a `PendingApproval` row.
     AwaitingApproval {
@@ -88,6 +100,7 @@ fn find<'g>(graph: &'g WorkflowGraph, step_id: &str) -> Result<&'g Step, EngineE
 fn kind_name(kind: &StepKind) -> &'static str {
     match kind {
         StepKind::Question { .. } => "question",
+        StepKind::Group { .. } => "group",
         StepKind::Branch { .. } => "branch",
         StepKind::WaitForApproval { .. } => "wait_for_approval",
         StepKind::SubmitTicket { .. } => "submit_ticket",
@@ -111,7 +124,7 @@ fn eval_condition(condition: &Condition, answers: &Answers) -> bool {
 
 /// Walks forward from `step_id`, silently resolving any `Branch` nodes,
 /// until it reaches a step that needs external input/action (`Question`,
-/// `WaitForApproval`, `SubmitTicket`) or an `End`.
+/// `Group`, `WaitForApproval`, `SubmitTicket`) or an `End`.
 fn auto_advance(
     graph: &WorkflowGraph,
     mut step_id: String,
@@ -125,6 +138,14 @@ fn auto_advance(
                     step_id,
                     Outcome::AwaitingAnswer {
                         field_key: field_key.clone(),
+                    },
+                ));
+            }
+            StepKind::Group { fields, .. } => {
+                return Ok((
+                    step_id,
+                    Outcome::AwaitingAnswers {
+                        field_keys: fields.iter().map(|f| f.field_key.clone()).collect(),
                     },
                 ));
             }
@@ -182,8 +203,10 @@ pub fn submit_answer(
     let step = find(graph, current_step_id)?;
     let StepKind::Question {
         field_key: expected_field_key,
+        input_type,
+        required,
+        options,
         next,
-        ..
     } = &step.kind
     else {
         return Err(EngineError::WrongStepKind {
@@ -200,7 +223,37 @@ pub fn submit_answer(
         });
     }
 
-    answers.insert(field_key.to_string(), value);
+    let field = labels::question_as_field(field_key, &step.label, *input_type, *required, options);
+    let mut submitted = Answers::new();
+    submitted.insert(field_key.to_string(), value);
+    let accepted = validate::validate_fields(std::slice::from_ref(&field), answers, &submitted)
+        .map_err(EngineError::InvalidAnswers)?;
+
+    answers.extend(accepted);
+    auto_advance(graph, next.clone(), answers)
+}
+
+/// Records every answer for the current `Group` step and advances. The
+/// whole group is validated together and nothing is stored unless all of
+/// it passes; a field hidden by its `show_if` is dropped, not stored.
+pub fn submit_group(
+    graph: &WorkflowGraph,
+    current_step_id: &str,
+    answers: &mut Answers,
+    values: &Answers,
+) -> Result<(String, Outcome), EngineError> {
+    let step = find(graph, current_step_id)?;
+    let StepKind::Group { fields, next } = &step.kind else {
+        return Err(EngineError::WrongStepKind {
+            step_id: current_step_id.to_string(),
+            expected: "group",
+            found: kind_name(&step.kind),
+        });
+    };
+
+    let accepted =
+        validate::validate_fields(fields, answers, values).map_err(EngineError::InvalidAnswers)?;
+    answers.extend(accepted);
     auto_advance(graph, next.clone(), answers)
 }
 

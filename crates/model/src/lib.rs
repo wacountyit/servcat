@@ -5,6 +5,7 @@
 mod approval;
 mod audit;
 mod catalog;
+mod checklist;
 mod department;
 mod instance;
 mod org_settings;
@@ -17,6 +18,7 @@ mod workflow;
 pub use approval::*;
 pub use audit::*;
 pub use catalog::*;
+pub use checklist::*;
 pub use department::*;
 pub use instance::*;
 pub use org_settings::*;

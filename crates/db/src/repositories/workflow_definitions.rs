@@ -92,6 +92,46 @@ pub async fn create(
     })
 }
 
+/// Like `create`, but as the next version of an existing definition name
+/// (`MAX(version) + 1`, or 1 if the name is new) rather than failing the
+/// `(name, version)` unique constraint. Used by the starter-catalog seed
+/// to upgrade a seeded workflow without touching the original definition,
+/// which in-flight instances may still be running against.
+pub async fn create_next_version(
+    pool: &Pool,
+    new: &NewWorkflowDefinition,
+    created_by: Uuid,
+) -> Result<WorkflowDefinition, DbError> {
+    let id = Uuid::new_v4();
+    let definition_json =
+        serde_json::to_value(&new.graph).expect("WorkflowGraph always serializes");
+    let field_mapping_json = new
+        .field_mapping
+        .as_ref()
+        .map(|m| serde_json::to_value(m).expect("FieldMapping always serializes"));
+
+    sqlx::query(
+        "INSERT INTO workflow_definitions \
+         (id, name, version, definition_json, field_mapping_json, target_system, created_by) \
+         SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, ?, ?, ? \
+         FROM workflow_definitions WHERE name = ?",
+    )
+    .bind(id)
+    .bind(&new.name)
+    .bind(&definition_json)
+    .bind(&field_mapping_json)
+    .bind(new.target_system)
+    .bind(created_by)
+    .bind(&new.name)
+    .execute(pool)
+    .await?;
+
+    get_by_id(pool, id).await?.ok_or_else(|| DbError::NotFound {
+        entity: "workflow_definition",
+        id: id.to_string(),
+    })
+}
+
 pub async fn get_by_id(pool: &Pool, id: Uuid) -> Result<Option<WorkflowDefinition>, DbError> {
     let row = sqlx::query_as::<_, Row>(&format!("{SELECT} WHERE id = ?"))
         .bind(id)
