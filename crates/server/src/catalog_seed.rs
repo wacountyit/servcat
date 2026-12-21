@@ -1,6 +1,6 @@
 //! Loads `seed/starter_catalog.json` into the database: a starter set of
 //! organization-neutral IT service catalog items (see that file), each
-//! backed by its own `WorkflowDefinition` built from one of five reusable
+//! backed by its own `WorkflowDefinition` built from one of four reusable
 //! *patterns* (`WorkflowPattern` below) rather than one bespoke workflow
 //! shape per item. The pattern is what's actually reusable -- the code
 //! that wires up "some questions, then this approval shape, then a
@@ -53,7 +53,8 @@ const SEED_JSON: &str = include_str!("../seed/starter_catalog.json");
 /// workflow graphs into per-service approval chains (manager, then
 /// department head for equipment, then finance/security/data owner), and
 /// New Employee Account Creation opens linked equipment requests.
-pub const SEED_REVISION: i32 = 3;
+/// Revision 4: General Information / Question creates a ticket.
+pub const SEED_REVISION: i32 = 4;
 
 #[derive(Debug, Deserialize)]
 struct SeedItem {
@@ -91,6 +92,9 @@ struct SeedItem {
     /// the item's copy still matches one of these exactly.
     #[serde(default)]
     previous_details: Vec<SeedDetails>,
+    /// Likewise for the description.
+    #[serde(default)]
+    previous_description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -112,18 +116,21 @@ enum SeedStep {
     Question(SeedQuestion),
 }
 
-/// The five reusable approval/ticket *shapes* every seeded item is built
+/// The four reusable approval/ticket *shapes* every seeded item is built
 /// from -- see `build_graph`. `InputType`/`TargetUnit` are the real model
 /// types (already `snake_case`-tagged the same way the JSON needs), so
 /// only this pattern name needs its own small enum here.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "named as the seed file writes them"
+)]
 enum WorkflowPattern {
     SimpleTicket,
     ManagerApprovalTicket,
     SecurityApprovalTicket,
     FinanceApprovalTicket,
-    InfoOnly,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +148,7 @@ pub struct SeedSummary {
     pub added: usize,
     /// Existing items that received this revision's upgrades.
     pub upgraded: usize,
+    pub upgraded_names: Vec<String>,
     pub skipped: usize,
     /// Names of items skipped because their slug already existed --
     /// surfaced in the admin-triggered "Load starter catalog" confirmation
@@ -180,6 +188,7 @@ pub async fn run(pool: &Pool, created_by: Uuid) -> Result<SeedSummary, ApiError>
             }
             if upgraded {
                 summary.upgraded += 1;
+                summary.upgraded_names.push(item.name.clone());
             } else {
                 summary.skipped += 1;
                 summary.skipped_names.push(item.name.clone());
@@ -248,7 +257,7 @@ async fn create_workflow(
 ) -> Result<servcat_model::WorkflowDefinition, ApiError> {
     let new = NewWorkflowDefinition {
         name: seeded_workflow_name(item),
-        graph: build_graph(&item.workflow_pattern, &item.questions),
+        graph: build_graph(&item.questions),
         field_mapping: replacing.and_then(|d| d.field_mapping.clone()),
         target_system: replacing.and_then(|d| d.target_system),
     };
@@ -290,7 +299,7 @@ fn is_original_seeded_workflow(
         return false;
     }
     let keys = question_keys(&definition.graph);
-    keys == question_keys(&build_graph(&item.workflow_pattern, &item.questions))
+    keys == question_keys(&build_graph(&item.questions))
         || item.previous_field_keys.as_ref() == Some(&keys)
 }
 
@@ -299,7 +308,7 @@ fn is_original_seeded_workflow(
 /// label promised, and the department-head flag.
 fn approval_chain(item: &SeedItem) -> Vec<ApprovalStepSpec> {
     let mut steps = match item.workflow_pattern {
-        WorkflowPattern::SimpleTicket | WorkflowPattern::InfoOnly => vec![],
+        WorkflowPattern::SimpleTicket => vec![],
         WorkflowPattern::ManagerApprovalTicket => vec![ApprovalStepType::Manager],
         WorkflowPattern::FinanceApprovalTicket => {
             vec![ApprovalStepType::Manager, ApprovalStepType::Finance]
@@ -364,7 +373,7 @@ async fn upgrade(
         not_included: details.not_included.clone(),
         needed: details.needed.clone(),
     };
-    if item.previous_details.contains(&current_copy) {
+    if current.seed_revision < 3 && item.previous_details.contains(&current_copy) {
         patch.details = Some(CatalogItemDetails {
             included: item.included.clone(),
             not_included: item.not_included.clone(),
@@ -373,7 +382,14 @@ async fn upgrade(
         });
     }
 
-    if patch.kind.is_some() || patch.details.is_some() {
+    if current.seed_revision < 4
+        && item.previous_description.is_some()
+        && item.previous_description == current.description
+    {
+        patch.description = Some(item.description.clone());
+    }
+
+    if patch.kind.is_some() || patch.details.is_some() || patch.description.is_some() {
         catalog::update(pool, current.id, &patch).await?;
         changed = true;
     }
@@ -392,15 +408,17 @@ async fn upgrade(
         workflow_definitions::get_by_id(pool, current.workflow_definition_id).await?
         && is_original_seeded_workflow(&definition, item)
     {
-        let new_graph = build_graph(&item.workflow_pattern, &item.questions);
+        let new_graph = build_graph(&item.questions);
         if serde_json::to_value(&definition.graph).ok() != serde_json::to_value(&new_graph).ok() {
             let workflow = create_workflow(pool, item, Some(&definition), created_by).await?;
             catalog::set_workflow_definition(pool, current.id, workflow.id).await?;
             changed = true;
         }
-        // The replaced graph's approval steps live on as the chain.
+        // The replaced graph's approval steps live on as the chain. Only up
+        // to revision 3: since then, an empty chain is an admin's choice.
         let chain = approval_chain(item);
-        if !chain.is_empty()
+        if current.seed_revision < 3
+            && !chain.is_empty()
             && approval_chains::service_steps(pool, current.id)
                 .await?
                 .is_empty()
@@ -436,25 +454,15 @@ pub fn seed_item_count() -> usize {
     parse_seed_items().len()
 }
 
-/// Builds the step graph for one of the five reusable patterns: the item's
-/// own Question/Group steps (in the order given), then submitting a ticket
-/// -- or, for `InfoOnly`, just finishing. Approvals aren't part of the
-/// graph: they're the item's approval chain (`approval_chain`), which gates
+/// Builds an item's step graph: its own Question/Group steps (in the order
+/// given), then submitting a ticket. Approvals aren't part of the graph: they're the item's approval chain (`approval_chain`), which gates
 /// the ticket. `entry_step_id` is simply the first step actually produced,
 /// so this still does the right thing in the (seed data shouldn't ever
 /// produce this) case of an item with zero questions.
-fn build_graph(pattern: &WorkflowPattern, questions: &[SeedStep]) -> WorkflowGraph {
+fn build_graph(questions: &[SeedStep]) -> WorkflowGraph {
     let mut steps = Vec::new();
-    match pattern {
-        WorkflowPattern::InfoOnly => {
-            append_questions(&mut steps, questions, "end_completed");
-            steps.push(end_step("end_completed", EndOutcome::Completed));
-        }
-        _ => {
-            append_questions(&mut steps, questions, "submit");
-            push_submit_and_ends(&mut steps, "submit", "end_completed", None);
-        }
-    }
+    append_questions(&mut steps, questions, "submit");
+    push_submit_and_ends(&mut steps, "submit", "end_completed", None);
 
     let entry_step_id = steps
         .first()
@@ -618,7 +626,7 @@ mod tests {
     #[test]
     fn seeded_forms_are_answerable() {
         for item in parse_seed_items() {
-            let graph = build_graph(&item.workflow_pattern, &item.questions);
+            let graph = build_graph(&item.questions);
             let mut asked: Vec<String> = Vec::new();
             for field in servcat_workflow_engine::labels::graph_fields(&graph) {
                 if let Some(show_if) = &field.show_if {
@@ -655,7 +663,7 @@ mod tests {
             .into_iter()
             .find(|i| i.slug == "new-employee-account-creation")
             .unwrap();
-        let graph = build_graph(&item.workflow_pattern, &item.questions);
+        let graph = build_graph(&item.questions);
         let typed: Vec<String> = servcat_workflow_engine::labels::graph_fields(&graph)
             .into_iter()
             .filter(|f| matches!(f.input_type, InputType::Text | InputType::TextArea))
@@ -751,7 +759,7 @@ mod tests {
                     item.slug
                 );
             }
-            let graph = build_graph(&item.workflow_pattern, &item.questions);
+            let graph = build_graph(&item.questions);
             assert!(
                 !graph
                     .steps
@@ -770,7 +778,7 @@ mod tests {
             .iter()
             .find(|i| i.slug == "new-employee-account-creation")
             .unwrap();
-        let graph = build_graph(&item.workflow_pattern, &item.questions);
+        let graph = build_graph(&item.questions);
         let children: Vec<(String, String)> = servcat_workflow_engine::labels::graph_fields(&graph)
             .into_iter()
             .filter_map(|f| f.child_service.map(|c| (f.field_key, c)))
@@ -821,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn every_workflow_pattern_builds_a_graph_with_a_reachable_entry_step() {
+    fn a_built_graph_has_a_reachable_entry_step() {
         let questions = vec![SeedStep::Question(SeedQuestion {
             field_key: "details".to_string(),
             label: "What do you need?".to_string(),
@@ -829,17 +837,21 @@ mod tests {
             required: true,
             options: vec![],
         })];
-        for pattern in [
-            WorkflowPattern::SimpleTicket,
-            WorkflowPattern::ManagerApprovalTicket,
-            WorkflowPattern::SecurityApprovalTicket,
-            WorkflowPattern::FinanceApprovalTicket,
-            WorkflowPattern::InfoOnly,
-        ] {
-            let graph = build_graph(&pattern, &questions);
+        let graph = build_graph(&questions);
+        assert!(graph.step(&graph.entry_step_id).is_some());
+    }
+
+    /// A service without a ticket would collect answers nobody in IT sees.
+    #[test]
+    fn every_seeded_service_creates_a_ticket() {
+        for item in parse_seed_items() {
             assert!(
-                graph.step(&graph.entry_step_id).is_some(),
-                "{pattern:?} produced a graph whose entry step doesn't exist"
+                build_graph(&item.questions)
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s.kind, StepKind::SubmitTicket { .. })),
+                "{}",
+                item.slug
             );
         }
     }

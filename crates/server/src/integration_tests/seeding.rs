@@ -554,3 +554,96 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
 
     app.teardown().await;
 }
+
+/// Revision 4. An install that loaded the catalog at revision 3 has a
+/// "General Information / Question" that never creates a ticket.
+#[tokio::test]
+async fn general_questions_become_tickets_on_existing_installs_too() {
+    let Some(app) = TestApp::setup().await else {
+        return;
+    };
+    let (admin, _) = app.user(Role::Admin).await;
+    let slug = "general-information-question";
+    let question = legacy_item(
+        &app,
+        slug,
+        "General Information / Question",
+        "General Information / Question (starter catalog)",
+        &["your_question", "background"],
+        CatalogItemDetails::default(),
+        Some((
+            TargetSystem::Webhook,
+            FieldMapping([("summary".to_string(), "Question".to_string())].into()),
+        )),
+    )
+    .await;
+    sqlx::query("UPDATE service_catalog_items SET seed_revision = 3, description = ? WHERE id = ?")
+        .bind(
+            "Use this if you have a general question or need information and none of the other \
+         catalog items quite fit. This doesn't create a ticket for further action -- it's \
+         simply logged so we can follow up with an answer.",
+        )
+        .bind(question.id)
+        .execute(app.pool())
+        .await
+        .unwrap();
+    catalog_seed::run(app.pool(), admin.id).await.unwrap();
+
+    // Also at revision 3: an admin decided this one needs no approval.
+    let items = catalog::list(app.pool(), true).await.unwrap();
+    let computer = items
+        .iter()
+        .find(|i| i.slug.as_deref() == Some("new-computer-request"))
+        .unwrap();
+    crate::approval_chain::set_service_steps(app.pool(), None, computer, &[])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE service_catalog_items SET seed_revision = 3 WHERE id = ?")
+        .bind(computer.id)
+        .execute(app.pool())
+        .await
+        .unwrap();
+    let again = catalog_seed::run(app.pool(), admin.id).await.unwrap();
+    assert_eq!(again.upgraded, 0, "{:?}", again.upgraded_names);
+    let steps = servcat_db::repositories::approval_chains::service_steps(app.pool(), computer.id)
+        .await
+        .unwrap();
+    assert!(steps.is_empty(), "a removed approval chain stays removed");
+
+    let upgraded = catalog::get_by_id(app.pool(), question.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(upgraded.description.unwrap().contains("as a ticket"));
+
+    let (_, token) = app.user(Role::Requester).await;
+    let (_, instance) = app
+        .request(
+            Method::POST,
+            "/api/instances",
+            &token,
+            Some(json!({ "catalog_item_id": question.id })),
+        )
+        .await;
+    let uri = format!(
+        "/api/instances/{}/answers",
+        instance["id"].as_str().unwrap()
+    );
+    let mut last = json!(null);
+    for (key, value) in [
+        ("your_question", "When is payroll?"),
+        ("background", "None"),
+    ] {
+        let body = json!({ "field_key": key, "value": value });
+        last = app.request(Method::POST, &uri, &token, Some(body)).await.1;
+    }
+    assert_eq!(app.submitted(&last).await, "completed");
+    assert!(
+        app.dispatched()
+            .iter()
+            .any(|(_, body)| body.to_string().contains("When is payroll?")),
+        "{:?}",
+        app.dispatched()
+    );
+    app.teardown().await;
+}
