@@ -10,6 +10,9 @@ pub struct AppState {
     pub pool: Pool,
     pub config: Arc<AppConfig>,
     pub connectors: Arc<ConnectorRegistry>,
+    /// Signalled when a ticket is queued, so `dispatch` sends it right away
+    /// instead of on its next poll.
+    pub dispatch_wake: Arc<tokio::sync::Notify>,
     pub notifier: Arc<dyn ApprovalNotifier>,
     /// `None` when SMTP isn't configured -- the password-reset web/API
     /// routes then treat self-service reset as unavailable (see

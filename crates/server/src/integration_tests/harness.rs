@@ -26,8 +26,23 @@ use crate::{
 
 pub type Captured = Arc<Mutex<Vec<(String, JsonValue)>>>;
 
+/// How the mock ticketing systems behave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mock {
+    Up,
+    /// 503 for everything, creating nothing.
+    Down,
+    /// Creates the ticket, then answers 500 as if it hadn't.
+    CreatesButErrors,
+    /// 400 for everything.
+    Refuses,
+    /// 400 naming the field a ticket is tagged through.
+    RefusesTags,
+}
+
 /// Records every notification instead of sending it: `approval:<email>`,
-/// `reminder:<email>`, `rejected:<email>:<reason>`.
+/// `reminder:<email>`, `rejected:<email>:<reason>`,
+/// `dispatch_failed:<email>:<how many>`.
 #[derive(Default)]
 pub struct RecordingNotifier(pub Mutex<Vec<String>>);
 
@@ -47,12 +62,24 @@ impl servcat_approvals::ApprovalNotifier for RecordingNotifier {
             .unwrap()
             .push(format!("rejected:{}:{}", ctx.requester.email, ctx.reason));
     }
+
+    async fn notify_dispatch_failed(
+        &self,
+        ctx: &servcat_approvals::DispatchFailureNotification<'_>,
+    ) {
+        self.0.lock().unwrap().push(format!(
+            "dispatch_failed:{}:{}",
+            ctx.admin.email,
+            ctx.failures.len()
+        ));
+    }
 }
 
 pub struct TestApp {
     pub state: AppState,
     pub router: Router,
     pub captured: Captured,
+    pub mock: Arc<Mutex<Mock>>,
     pub notifications: Arc<RecordingNotifier>,
     admin_pool: Pool,
     db_name: String,
@@ -86,7 +113,8 @@ impl TestApp {
             .expect("seed org settings");
 
         let captured: Captured = Arc::new(Mutex::new(Vec::new()));
-        let mock_url = spawn_mock_ticket_systems(captured.clone()).await;
+        let mock = Arc::new(Mutex::new(Mock::Up));
+        let mock_url = spawn_mock_ticket_systems(captured.clone(), mock.clone()).await;
         let uploads_dir = std::env::temp_dir().join(&db_name);
 
         let config = AppConfig {
@@ -126,6 +154,7 @@ impl TestApp {
         let state = AppState {
             pool,
             connectors: Arc::new(ConnectorRegistry::from_config(&config.connectors)),
+            dispatch_wake: Arc::new(tokio::sync::Notify::new()),
             notifier: notifications.clone(),
             mailer: None,
             uploads_dir,
@@ -137,6 +166,7 @@ impl TestApp {
             state,
             router,
             captured,
+            mock,
             notifications,
             admin_pool,
             db_name,
@@ -365,6 +395,43 @@ impl TestApp {
             .unwrap()
     }
 
+    pub fn set_mock(&self, mock: Mock) {
+        *self.mock.lock().unwrap() = mock;
+    }
+
+    /// Runs the dispatch worker once (tests don't run it in the background).
+    pub async fn deliver(&self) {
+        crate::dispatch::run_once(&self.state).await.unwrap();
+    }
+
+    /// Makes every waiting ticket due now, as if its retry delay had passed.
+    pub async fn skip_retry_delay(&self) {
+        sqlx::query(
+            "UPDATE tickets SET next_attempt_at = CURRENT_TIMESTAMP WHERE dispatch_status = 'pending'",
+        )
+        .execute(self.pool())
+        .await
+        .unwrap();
+    }
+
+    /// Delivers the ticket of a request that was just submitted, returning
+    /// the request's status afterwards.
+    pub async fn submitted(&self, instance: &JsonValue) -> String {
+        assert_eq!(instance["status"], "submitting", "{instance}");
+        self.deliver().await;
+        self.instance_status(instance["id"].as_str().unwrap().parse().unwrap())
+            .await
+    }
+
+    pub async fn instance_status(&self, id: Uuid) -> String {
+        servcat_db::repositories::instances::get_by_id(self.pool(), id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .to_string()
+    }
+
     pub fn dispatched(&self) -> Vec<(String, JsonValue)> {
         self.captured.lock().unwrap().clone()
     }
@@ -372,17 +439,75 @@ impl TestApp {
 
 /// Answers each target system's ticket-creation call the way the real
 /// system would (just enough for its connector to parse an id out), and
-/// records `(path, json body)` for every request.
-async fn spawn_mock_ticket_systems(captured: Captured) -> String {
+/// records `(path, json body)` for every ticket-creating request. Searches
+/// are answered from what was recorded.
+async fn spawn_mock_ticket_systems(captured: Captured, mock: Arc<Mutex<Mock>>) -> String {
     let handler = move |request: Request<Body>| {
         let captured = captured.clone();
+        let mode = *mock.lock().unwrap();
         async move {
             let path = request.uri().path().to_string();
+            let query = request.uri().query().unwrap_or("").to_string();
+            let key = request.headers().get("Idempotency-Key").cloned();
             let bytes = axum::body::to_bytes(request.into_body(), 10 * 1024 * 1024)
                 .await
                 .unwrap_or_default();
             let body: JsonValue = serde_json::from_slice(&bytes).unwrap_or(JsonValue::Null);
+            let found = |creates: &str| {
+                captured.lock().unwrap().iter().any(|(p, body)| {
+                    let body = body.to_string();
+                    p == creates
+                        && body
+                            .find("servcat-")
+                            .is_some_and(|at| query.contains(&body[at..at + 44]))
+                })
+            };
+            let status = match mode {
+                Mock::Down => StatusCode::SERVICE_UNAVAILABLE,
+                Mock::Refuses => StatusCode::BAD_REQUEST,
+                Mock::RefusesTags if body.to_string().contains("servcat-") => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "errors": { "labels": "not on the screen" } })),
+                    );
+                }
+                _ => StatusCode::OK,
+            };
+            if status != StatusCode::OK {
+                return (status, Json(json!({ "error": "mock" })));
+            }
+            let search = match path.as_str() {
+                "/rest/api/3/search/jql" => Some(json!({
+                    "issues": if found("/rest/api/3/issue") { json!([{ "key": "IT-1" }]) } else { json!([]) },
+                })),
+                "/api/v2/tickets/filter" => Some(json!({
+                    "tickets": if found("/api/v2/tickets") { json!([{ "id": 7 }]) } else { json!([]) },
+                })),
+                "/apirest.php/search/Ticket" => Some(if found("/apirest.php/Ticket") {
+                    json!({ "totalcount": 1, "data": [{ "2": 5 }] })
+                } else {
+                    json!({ "totalcount": 0 })
+                }),
+                _ => None,
+            };
+            if let Some(search) = search {
+                return (StatusCode::OK, Json(search));
+            }
             captured.lock().unwrap().push((path.clone(), body));
+            if let Some(key) = key {
+                let key = json!(key.to_str().unwrap());
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(("idempotency-key".into(), key));
+            }
+            let is_session = path.contains("Session");
+            if mode == Mock::CreatesButErrors && !is_session {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "mock" })),
+                );
+            }
             let response = match path.as_str() {
                 "/rest/api/3/issue" => json!({ "key": "IT-1" }),
                 "/apirest.php/initSession" => json!({ "session_token": "s" }),
@@ -390,7 +515,7 @@ async fn spawn_mock_ticket_systems(captured: Captured) -> String {
                 "/api/v2/tickets" => json!({ "ticket": { "id": 7 } }),
                 _ => json!({ "id": "hook-1" }),
             };
-            Json(response)
+            (StatusCode::OK, Json(response))
         }
     };
     let app = Router::new().fallback(handler);

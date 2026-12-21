@@ -32,6 +32,7 @@ pub async fn show(
                 i.status,
                 servcat_model::InstanceStatus::InProgress
                     | servcat_model::InstanceStatus::AwaitingApproval
+                    | servcat_model::InstanceStatus::Submitting
             )
         })
         .count();

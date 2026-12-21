@@ -1,7 +1,7 @@
 // Visual builder for a WorkflowGraph (crates/model/src/workflow.rs), used by
 // admin/workflows.html's "Create a workflow definition" form. Vanilla JS, no
 // build step or dependencies -- this project ships as one Rust binary with
-// no Node toolchain (see README.md's "Frontend" section).
+// no Node toolchain (see "The web UI" in FEATURES.md).
 //
 // The builder's only job is to keep an in-memory `steps`/`entryStepId` model
 // and serialize it into the exact same `graph_json` shape the form already

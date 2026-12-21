@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Ticket - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>{{ request }}</h1>
+{% include "admin/_subnav.html" %}
+
+<p>
+  <span class="badge badge-{{ ticket.dispatch_status.as_str() }}">{{ ticket.dispatch_status.as_str() }}</span>
+  <a href="/requests/{{ ticket.workflow_instance_id }}">View the request</a>
+</p>
+{% if let Some(err) = ticket.last_error %}<p class="alert alert-error">{{ err }}</p>{% endif %}
+<p class="hint">Attempts: {{ ticket.attempts }}. Reference in the ticketing system: <code>{{ ticket.reference() }}</code></p>
+
+{% if ticket.dispatch_status.as_str() == "failed" %}
+<section class="card" aria-labelledby="resend-heading">
+  <h2 id="resend-heading" style="margin-top:0">Fix and re-send</h2>
+  {% if let Some(error) = error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/admin/dispatch/{{ ticket.id }}/resend" class="stacked-form">
+    <label>
+      Send to
+      <select name="target_system" required>
+        {% for t in targets %}
+        <option value="{{ t.value }}" {% if t.selected %}selected{% endif %}>{{ t.value }}{% if !t.configured %} (not set up){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      Field mapping (JSON)
+      <textarea name="field_mapping_json" rows="10" spellcheck="false">{{ field_mapping_json }}</textarea>
+    </label>
+    <label style="flex-direction: row; align-items: center; gap: 8px;">
+      <input type="checkbox" name="save_to_workflow" value="true" style="width:auto;">
+      Also save these changes to the workflow &ldquo;{{ workflow_name }}&rdquo;, for every future request
+    </label>
+    {% if ticket.maybe_delivered %}
+    <p class="alert alert-warning">An earlier attempt may have created this ticket. ServCat looks for its
+    reference before sending again, but it can't find one sent through a webhook or by an older version of
+    ServCat, so check the ticketing system first.</p>
+    <label style="flex-direction: row; align-items: center; gap: 8px;">
+      <input type="checkbox" name="skip_check" value="true" style="width:auto;">
+      I've checked and there's no ticket; send it without looking again
+    </label>
+    {% endif %}
+    <button type="submit" class="primary">Re-send</button>
+  </form>
+</section>
+{% endif %}
+
+{% if let Some(payload) = payload %}
+<details>
+  <summary>What was sent</summary>
+  <pre>{{ payload }}</pre>
+</details>
+{% endif %}
+
+<p class="hint"><a href="/admin/dispatch">&larr; Back to dispatch</a></p>
+{% endblock %}

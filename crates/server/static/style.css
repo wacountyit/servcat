@@ -167,7 +167,7 @@ h2 { font-size: 1.15rem; margin: 28px 0 12px; }
   color: var(--text-muted);
 }
 .badge-in_progress { background: var(--warning-bg); color: var(--warning); }
-.badge-awaiting_approval { background: #e6ecff; color: #2f4fb0; }
+.badge-awaiting_approval, .badge-submitting, .badge-pending { background: #e6ecff; color: #2f4fb0; }
 .badge-completed { background: var(--success-bg); color: var(--success); }
 .badge-rejected, .badge-failed { background: var(--danger-bg); color: var(--danger); }
 .badge-cancelled { background: var(--surface-2); color: var(--text-muted); }
@@ -490,5 +490,5 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   .wf-step-submit_ticket .wf-step-header { background: #1d3a26; }
   .wf-step-end .wf-step-header { background: #2c3138; }
   .wf-icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-  .badge-awaiting_approval { background: #26355e; color: #a9bdfa; }
+  .badge-awaiting_approval, .badge-submitting, .badge-pending { background: #26355e; color: #a9bdfa; }
 }

@@ -2,12 +2,16 @@ use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 use servcat_model::TargetSystem;
 
-use crate::{ConnectorError, DispatchResult, TicketConnector, http_client};
+use crate::{ConnectorError, DispatchResult, TicketConnector, http_client, read_json};
 
 /// Generic REST webhook: POSTs the rendered payload as JSON to a fixed URL
 /// with an optional bearer token. Works with almost anything that can accept
 /// a webhook (Freshservice, Zendesk, a custom internal queue, ...), which is
 /// why it's the connector every other one can fall back to.
+///
+/// There is no way to ask an arbitrary receiver what it already has, so
+/// delivery is at-least-once: a retry repeats the same `Idempotency-Key`
+/// header, which the receiver can use to ignore a request it already handled.
 ///
 /// `base_url` is admin-configured, not end-user input, but it still points
 /// this server at an arbitrary destination -- if workflow authoring is ever
@@ -35,22 +39,21 @@ impl TicketConnector for WebhookConnector {
         TargetSystem::Webhook
     }
 
-    async fn dispatch(&self, payload: &JsonValue) -> Result<DispatchResult, ConnectorError> {
-        let mut request = self.client.post(&self.url).json(payload);
+    async fn dispatch(
+        &self,
+        payload: &JsonValue,
+        reference: &str,
+    ) -> Result<DispatchResult, ConnectorError> {
+        let mut request = self
+            .client
+            .post(&self.url)
+            .header("Idempotency-Key", reference)
+            .json(payload);
         if let Some(token) = &self.bearer_token {
             request = request.bearer_auth(token);
         }
 
-        let response = request.send().await?;
-        let status = response.status();
-        let body: JsonValue = response.json().await.unwrap_or(JsonValue::Null);
-
-        if !status.is_success() {
-            return Err(ConnectorError::RejectedByTarget {
-                status: status.as_u16(),
-                body: body.to_string(),
-            });
-        }
+        let body = read_json(request.send().await?).await?;
 
         // Best-effort: use whatever identifier the receiving system returned,
         // if any; otherwise this is a fire-and-forget webhook with no ticket
@@ -69,5 +72,12 @@ impl TicketConnector for WebhookConnector {
             external_ticket_id,
             external_ticket_url,
         })
+    }
+
+    async fn find_existing(
+        &self,
+        _reference: &str,
+    ) -> Result<Option<DispatchResult>, ConnectorError> {
+        Ok(None)
     }
 }

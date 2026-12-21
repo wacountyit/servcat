@@ -3,6 +3,7 @@ mod audit_log;
 mod catalog;
 mod checklists;
 mod departments;
+mod dispatch;
 mod routing;
 mod settings;
 mod users;
@@ -24,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .merge(audit_log::routes())
         .merge(approval_steps::routes())
         .merge(routing::routes())
+        .merge(dispatch::routes())
 }
 
 /// Every handler in `admin::*` calls this first -- there's no router-level

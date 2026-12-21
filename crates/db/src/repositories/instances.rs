@@ -71,7 +71,9 @@ pub async fn list_awaiting_approval(pool: &Pool) -> Result<Vec<WorkflowInstance>
 
 /// Persists the workflow-engine's result of advancing an instance: its new
 /// current step, merged answers, and status. Terminal statuses also stamp
-/// `completed_at`.
+/// `completed_at`. Only touches a request that is still open for changes:
+/// `None` means it has since been submitted or closed (e.g. by a double
+/// click), and nothing was written.
 pub async fn save_progress(
     pool: &Pool,
     id: Uuid,
@@ -87,13 +89,13 @@ pub async fn save_progress(
             | InstanceStatus::Failed
     );
 
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE workflow_instances SET \
             current_step_id = ?, \
             answers_json = ?, \
             status = ?, \
             completed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE completed_at END \
-         WHERE id = ?",
+         WHERE id = ? AND status IN ('in_progress', 'awaiting_approval')",
     )
     .bind(current_step_id)
     .bind(answers_json)
@@ -102,8 +104,80 @@ pub async fn save_progress(
     .bind(id)
     .execute(pool)
     .await?;
+    if result.rows_affected() == 0 {
+        return Ok(None);
+    }
 
     get_by_id(pool, id).await
+}
+
+/// Moves a request on from `submitting` once its ticket is delivered.
+/// `false` if something else already did.
+pub async fn finish_submitting(
+    pool: &Pool,
+    id: Uuid,
+    current_step_id: &str,
+    status: InstanceStatus,
+) -> Result<bool, DbError> {
+    let result = sqlx::query(
+        "UPDATE workflow_instances SET current_step_id = ?, status = ?, \
+            completed_at = CASE WHEN ? THEN NULL ELSE CURRENT_TIMESTAMP END \
+         WHERE id = ? AND status = 'submitting'",
+    )
+    .bind(current_step_id)
+    .bind(status)
+    .bind(status == InstanceStatus::InProgress)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Requests whose ticket was delivered but which never moved on, because
+/// the process stopped in between.
+pub async fn list_delivered_but_submitting(pool: &Pool) -> Result<Vec<WorkflowInstance>, DbError> {
+    let instances = sqlx::query_as::<_, WorkflowInstance>(&format!(
+        "{SELECT} WHERE status = 'submitting' \
+           AND EXISTS (SELECT 1 FROM tickets t WHERE t.workflow_instance_id = workflow_instances.id) \
+           AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.workflow_instance_id = workflow_instances.id \
+                           AND t.dispatch_status IN ('pending', 'failed'))"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(instances)
+}
+
+/// Requests that are ready for a ticket but have none: at a `submit_ticket`
+/// step, with every approval passed (or none needed), untouched for
+/// `min_age_seconds`. Left behind when the web request that should have
+/// queued the ticket was cut short after the approval was recorded.
+pub async fn list_ready_without_ticket(
+    pool: &Pool,
+    min_age_seconds: i64,
+) -> Result<Vec<WorkflowInstance>, DbError> {
+    let instances = sqlx::query_as::<_, WorkflowInstance>(&format!(
+        "{SELECT} WHERE status IN ('in_progress', 'awaiting_approval') \
+           AND updated_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND) \
+           AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.workflow_instance_id = workflow_instances.id) \
+           AND EXISTS (SELECT 1 FROM workflow_definitions d \
+                WHERE d.id = workflow_instances.workflow_definition_id \
+                  AND JSON_CONTAINS(d.definition_json, \
+                      JSON_OBJECT('id', current_step_id, 'kind', JSON_OBJECT('type', 'submit_ticket')), \
+                      '$.steps')) \
+           AND NOT EXISTS (SELECT 1 FROM instance_approval_steps s \
+                WHERE s.workflow_instance_id = workflow_instances.id \
+                  AND (s.status NOT IN ('approved', 'skipped') \
+                       OR s.decided_at >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? SECOND))) \
+           AND (EXISTS (SELECT 1 FROM instance_approval_steps s \
+                    WHERE s.workflow_instance_id = workflow_instances.id) \
+                OR NOT EXISTS (SELECT 1 FROM service_approval_steps s \
+                    WHERE s.service_id = workflow_instances.catalog_item_id))"
+    ))
+    .bind(min_age_seconds)
+    .bind(min_age_seconds)
+    .fetch_all(pool)
+    .await?;
+    Ok(instances)
 }
 
 pub async fn set_parent(pool: &Pool, id: Uuid, parent_instance_id: Uuid) -> Result<(), DbError> {

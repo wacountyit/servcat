@@ -146,6 +146,13 @@ pub struct RejectionNotification<'a> {
     pub reason: &'a str,
 }
 
+/// Tells an admin that tickets have been given up on and need attention.
+pub struct DispatchFailureNotification<'a> {
+    pub admin: &'a User,
+    /// One line per ticket: which request, and what went wrong.
+    pub failures: &'a [String],
+}
+
 /// Renders `dt` in `tz_name`, falling back to UTC if `tz_name` isn't a
 /// recognized IANA name (shouldn't happen -- `org_settings.timezone` is
 /// validated on write -- but a notification must never panic over it).
@@ -174,6 +181,14 @@ pub trait ApprovalNotifier: Send + Sync {
             catalog_item_name = %ctx.catalog_item_name,
             step = %ctx.step_label,
             "request rejected, but no SMTP mailer is configured -- requester not emailed"
+        );
+    }
+
+    async fn notify_dispatch_failed(&self, ctx: &DispatchFailureNotification<'_>) {
+        tracing::error!(
+            admin_email = %ctx.admin.email,
+            failures = ctx.failures.len(),
+            "tickets could not be sent, but no SMTP mailer is configured -- admin not emailed"
         );
     }
 }
@@ -288,6 +303,35 @@ impl ApprovalNotifier for SmtpNotifier {
                 requester_email = %ctx.requester.email,
                 "failed to send rejection notification email"
             );
+        }
+    }
+
+    async fn notify_dispatch_failed(&self, ctx: &DispatchFailureNotification<'_>) {
+        let count = ctx.failures.len();
+        let subject = if count == 1 {
+            "ServCat: a request couldn't be sent to IT".to_string()
+        } else {
+            format!("ServCat: {count} requests couldn't be sent to IT")
+        };
+        let mut body = String::from(
+            "ServCat has stopped trying to create a ticket for the following. Nobody in IT will \
+             see these until they are fixed and re-sent.\n\n",
+        );
+        for failure in ctx.failures {
+            body.push_str(&format!("- {failure}\n"));
+        }
+        if let Some(base_url) = self.mailer.app_base_url() {
+            body.push_str(&format!(
+                "\nFix and re-send: {}/admin/dispatch\n",
+                base_url.trim_end_matches('/')
+            ));
+        }
+        if let Err(err) = self
+            .mailer
+            .send_plain_text(&ctx.admin.email, &subject, body)
+            .await
+        {
+            tracing::error!(error = %err, admin_email = %ctx.admin.email, "failed to send dispatch failure email");
         }
     }
 }

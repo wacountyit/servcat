@@ -14,6 +14,7 @@
 //! that records every payload dispatched to it.
 
 mod approval_chains;
+mod dispatch;
 mod harness;
 mod roles;
 mod security;

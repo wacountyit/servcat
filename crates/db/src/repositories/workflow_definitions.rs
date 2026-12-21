@@ -150,6 +150,26 @@ pub async fn list(pool: &Pool, published_only: bool) -> Result<Vec<WorkflowDefin
     rows.into_iter().map(Row::into_model).collect()
 }
 
+/// Corrects where a workflow's tickets go and how they're filled in. The
+/// graph itself never changes in place: in-flight requests depend on it.
+pub async fn set_ticket_mapping(
+    pool: &Pool,
+    id: Uuid,
+    target_system: servcat_model::TargetSystem,
+    field_mapping: &servcat_model::FieldMapping,
+) -> Result<(), DbError> {
+    let mapping = serde_json::to_value(field_mapping).expect("FieldMapping always serializes");
+    sqlx::query(
+        "UPDATE workflow_definitions SET target_system = ?, field_mapping_json = ? WHERE id = ?",
+    )
+    .bind(target_system)
+    .bind(mapping)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Publishing is a separate, explicit action (rather than implied by create)
 /// so an admin can author/preview a graph before it becomes selectable by a
 /// catalog item.

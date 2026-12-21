@@ -414,12 +414,17 @@ async fn render_request(
         None
     };
 
+    // A queued ticket normally goes out within a second or two; reload to
+    // show it. Not for one that's being retried, which could take hours.
+    let refresh = instance.status == InstanceStatus::Submitting
+        && ticket.as_ref().is_some_and(|t| t.last_error.is_none());
+
     let status = if errors.is_empty() {
         StatusCode::OK
     } else {
         StatusCode::UNPROCESSABLE_ENTITY
     };
-    Ok((
+    let mut response = (
         status,
         html(RequestDetailTemplate {
             layout,
@@ -436,7 +441,14 @@ async fn render_request(
             ticket_error,
         }),
     )
-        .into_response())
+        .into_response();
+    if refresh {
+        response.headers_mut().insert(
+            axum::http::header::REFRESH,
+            axum::http::HeaderValue::from_static("5"),
+        );
+    }
+    Ok(response)
 }
 
 fn current_step(

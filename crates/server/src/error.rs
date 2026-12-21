@@ -211,10 +211,3 @@ impl From<servcat_workflow_engine::EngineError> for ApiError {
         }
     }
 }
-
-impl From<servcat_connectors::ConnectorError> for ApiError {
-    fn from(err: servcat_connectors::ConnectorError) -> Self {
-        tracing::error!(error = %err, "connector dispatch failed");
-        ApiError::Internal
-    }
-}

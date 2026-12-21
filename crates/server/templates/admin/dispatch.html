@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Dispatch - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Ticket dispatch</h1>
+{% include "admin/_subnav.html" %}
+
+<p class="hint">
+  Requests whose ticket hasn't reached the ticketing system. If the system is down, ServCat keeps
+  trying for about a day. A ticket listed as failed needs someone to fix the cause and re-send it.
+</p>
+
+<h2>Failed</h2>
+{% if failed.is_empty() %}
+<p class="empty-state">No failed tickets.</p>
+{% else %}
+<table>
+  <thead><tr><th>Request</th><th>Target</th><th>Problem</th><th></th></tr></thead>
+  <tbody>
+    {% for row in failed %}
+    <tr>
+      <td><a href="/requests/{{ row.ticket.workflow_instance_id }}">{{ row.request }}</a><br><span class="hint">{{ layout.format_local(row.ticket.created_at) }}</span></td>
+      <td>{% if let Some(target) = row.ticket.target_system %}{{ target }}{% else %}&ndash;{% endif %}</td>
+      <td>
+        {% if let Some(err) = row.ticket.last_error %}{{ err }}{% endif %}
+        {% if row.ticket.maybe_delivered %}<br><span class="hint">An earlier attempt may have got through.</span>{% endif %}
+      </td>
+      <td>
+        <a href="/admin/dispatch/{{ row.ticket.id }}">Details</a>
+        <form method="post" action="/admin/dispatch/{{ row.ticket.id }}/resend" class="inline-form"><button type="submit" aria-label="Re-send {{ row.request }}">Re-send</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Waiting</h2>
+{% if pending.is_empty() %}
+<p class="empty-state">Nothing waiting to be sent.</p>
+{% else %}
+<table>
+  <thead><tr><th>Request</th><th>Target</th><th>Attempts</th><th>Next attempt</th><th>Last problem</th></tr></thead>
+  <tbody>
+    {% for row in pending %}
+    <tr>
+      <td><a href="/admin/dispatch/{{ row.ticket.id }}">{{ row.request }}</a></td>
+      <td>{% if let Some(target) = row.ticket.target_system %}{{ target }}{% endif %}</td>
+      <td>{{ row.ticket.attempts }}</td>
+      <td>{% if let Some(next) = row.ticket.next_attempt_at %}{{ layout.format_local(next) }}{% endif %}</td>
+      <td>{% if let Some(err) = row.ticket.last_error %}{{ err }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

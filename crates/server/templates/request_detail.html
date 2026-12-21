@@ -125,8 +125,12 @@
     </a></p>
   {% else if let Some(ext_id) = ticket.external_ticket_id %}
     <p>Ticket reference: {{ ext_id }}</p>
+  {% else if ticket.last_error.is_some() %}
+    <p>The ticketing system isn't available right now. Your request is saved and will be sent
+    automatically; you don't need to do anything.</p>
+    {% if let Some(err) = ticket_error %}<p class="hint">Last attempt: {{ err }}</p>{% endif %}
   {% else %}
-    <p>Submitting to the ticketing system&hellip;</p>
+    <p>Submitting to IT&hellip; the ticket link will appear here.</p>
   {% endif %}
 </div>
 {% endif %}

@@ -6,8 +6,9 @@ mod service;
 
 pub use error::{ApprovalsError, RoutingProblem};
 pub use notifier::{
-    ApprovalNotifier, LoggingNotifier, Mailer, MailerBuildError, MailerConfig, MailerSendError,
-    NewApprovalNotification, RejectionNotification, SmtpNotifier, SmtpSecurity,
+    ApprovalNotifier, DispatchFailureNotification, LoggingNotifier, Mailer, MailerBuildError,
+    MailerConfig, MailerSendError, NewApprovalNotification, RejectionNotification, SmtpNotifier,
+    SmtpSecurity,
 };
 pub use poller::{ExpiredApprovalHandler, spawn_expiry_poller};
 pub use resolution::{

@@ -283,7 +283,7 @@ async fn device_request_goes_manager_then_head_then_finance_before_any_ticket() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{done}");
-    assert_eq!(done["status"], "completed");
+    assert_eq!(app.submitted(&done).await, "completed");
 
     let sent = hooks(&app);
     assert_eq!(sent.len(), 1);
@@ -333,7 +333,7 @@ async fn same_person_on_two_steps_approves_once() {
         None,
     )
     .await;
-    assert_eq!(done["status"], "completed");
+    assert_eq!(app.submitted(&done).await, "completed");
     app.teardown().await;
 }
 
@@ -833,7 +833,7 @@ async fn a_delegate_sees_the_heads_queue_only_while_delegation_is_on() {
     assert_eq!(inbox(&app, &delegate_token).await.len(), 1);
     let (status, done) = decide(&app, &approval_id, &delegate_token, "approve", None).await;
     assert_eq!(status, StatusCode::OK, "{done}");
-    assert_eq!(done["status"], "completed");
+    assert_eq!(app.submitted(&done).await, "completed");
     let rows =
         approvals::list_for_instance(app.pool(), done["id"].as_str().unwrap().parse().unwrap())
             .await
@@ -943,7 +943,8 @@ async fn editing_a_chain_never_changes_an_in_flight_request() {
     )
     .await;
     assert_eq!(
-        done["status"], "completed",
+        app.submitted(&done).await,
+        "completed",
         "kept the one-step chain it started with"
     );
     let _ = instance;
@@ -1042,6 +1043,7 @@ async fn new_hire_equipment_children_clear_the_department_head_gate_then_dispatc
     assert_eq!(children[0].status.as_str(), "awaiting_approval");
     // The parent's ticket went out, listing the pending child; the child's
     // hasn't.
+    app.deliver().await;
     let sent = hooks(&app);
     assert_eq!(sent.len(), 1);
     assert!(
@@ -1061,7 +1063,7 @@ async fn new_hire_equipment_children_clear_the_department_head_gate_then_dispatc
         None,
     )
     .await;
-    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(app.submitted(&done).await, "completed");
     let sent = hooks(&app);
     assert_eq!(sent.len(), 2);
     let child_body = sent[1]["description"].as_str().unwrap();

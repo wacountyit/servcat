@@ -19,15 +19,29 @@ sql_string_enum!(DispatchStatus {
     Acked => "acked",
 });
 
+impl Ticket {
+    /// What this ticket is tagged with in the target system, so a later
+    /// attempt can find it instead of creating a duplicate.
+    pub fn reference(&self) -> String {
+        format!("servcat-{}", self.id)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Ticket {
     pub id: Id,
     pub workflow_instance_id: Id,
-    pub target_system: TargetSystem,
-    pub rendered_payload_json: JsonValue,
+    /// This and the payload are `None` when the ticket couldn't be prepared
+    /// (see `last_error`).
+    pub target_system: Option<TargetSystem>,
+    pub rendered_payload_json: Option<JsonValue>,
     pub external_ticket_id: Option<String>,
     pub external_ticket_url: Option<String>,
     pub dispatch_status: DispatchStatus,
+    pub attempts: i32,
+    pub next_attempt_at: Option<Timestamp>,
+    /// An attempt may have created the ticket without us hearing back.
+    pub maybe_delivered: bool,
     pub last_error: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

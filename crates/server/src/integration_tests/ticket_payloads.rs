@@ -78,7 +78,7 @@ async fn dispatch_one(app: &TestApp, target: TargetSystem, field_mapping: FieldM
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{done}");
-    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(app.submitted(&done).await, "completed");
 
     let ticket_path = match target {
         TargetSystem::Jira => "/rest/api/3/issue",

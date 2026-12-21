@@ -499,8 +499,7 @@ async fn new_employee_form_submits_with_only_names_and_titles_typed() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let instance = instances::get_by_id(app.pool(), id).await.unwrap().unwrap();
-    assert_eq!(instance.status.as_str(), "completed");
+    assert_eq!(app.submitted(&body).await, "completed");
     let (_, payload) = app
         .dispatched()
         .into_iter()

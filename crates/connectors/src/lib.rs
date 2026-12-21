@@ -20,11 +20,9 @@ pub use jira::JiraConnector;
 pub use ticket_body::TicketSection;
 pub use webhook::WebhookConnector;
 
-/// Limits on calls to a target system. Dispatch currently runs inside the
-/// caller's HTTP request, which the server abandons after 30s (see
-/// `routes::build_router`), leaving the ticket `pending` with nothing to
-/// pick it up. So one whole dispatch has to finish or fail before that,
-/// including GLPI's three calls: 5s + 15s + 3s.
+/// Limits on calls to a target system. One whole attempt has to end well
+/// inside the server's dispatch lease (`dispatch::LEASE_SECONDS`), or a
+/// second worker could start sending the same ticket.
 #[cfg(not(test))]
 mod limits {
     use super::Duration;
@@ -56,8 +54,8 @@ fn http_client() -> reqwest::Client {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorError {
-    #[error("request to target system failed: {0}")]
-    Transport(#[from] reqwest::Error),
+    #[error("{}", describe_transport(.0))]
+    Transport(#[source] reqwest::Error),
 
     #[error("target system rejected the request (HTTP {status}): {body}")]
     RejectedByTarget { status: u16, body: String },
@@ -67,6 +65,90 @@ pub enum ConnectorError {
 
     #[error("connector misconfigured: {0}")]
     Config(String),
+}
+
+fn describe_transport(err: &reqwest::Error) -> String {
+    if err.is_connect() {
+        "couldn't connect to the target system".into()
+    } else if err.is_timeout() {
+        "the target system didn't answer in time".into()
+    } else {
+        format!("request to the target system failed: {err}")
+    }
+}
+
+/// Drops the URL: this text is shown to staff, and a webhook's URL can
+/// itself be a secret.
+impl From<reqwest::Error> for ConnectorError {
+    fn from(err: reqwest::Error) -> Self {
+        ConnectorError::Transport(err.without_url())
+    }
+}
+
+impl ConnectorError {
+    /// Whether trying again later could help, as opposed to the target
+    /// having understood the request and refused it.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            ConnectorError::Transport(_) | ConnectorError::UnexpectedResponse(_) => true,
+            ConnectorError::RejectedByTarget { status, .. } => {
+                *status >= 500 || matches!(status, 408 | 425 | 429)
+            }
+            ConnectorError::Config(_) => false,
+        }
+    }
+
+    /// Whether the ticket might exist despite the error.
+    pub fn maybe_delivered(&self) -> bool {
+        match self {
+            ConnectorError::Transport(err) => !err.is_connect(),
+            ConnectorError::UnexpectedResponse(_) => true,
+            ConnectorError::RejectedByTarget { status, .. } => *status >= 500 || *status == 408,
+            ConnectorError::Config(_) => false,
+        }
+    }
+}
+
+/// Parses a target's reply, or turns an error status into `RejectedByTarget`.
+async fn read_json(response: reqwest::Response) -> Result<JsonValue, ConnectorError> {
+    let status = response.status();
+    let body: JsonValue = response.json().await.unwrap_or(JsonValue::Null);
+    if !status.is_success() {
+        return Err(ConnectorError::RejectedByTarget {
+            status: status.as_u16(),
+            body: body.to_string(),
+        });
+    }
+    Ok(body)
+}
+
+/// Whether `err` is the target refusing `field` specifically (HTTP 400
+/// naming it), e.g. a Jira project whose create screen has no labels.
+fn rejects_field(err: &ConnectorError, field: &str) -> bool {
+    matches!(err, ConnectorError::RejectedByTarget { status: 400, body }
+        if body.contains(&format!("\"{field}\"")))
+}
+
+/// `payload` with `tag` added to its `field` array, for targets that can be
+/// searched by label. A mapping can only render text, so an existing string
+/// is read as a comma-separated list.
+fn with_tag(payload: &JsonValue, field: &str, tag: &str) -> JsonValue {
+    let mut tagged = payload.clone();
+    if let Some(root) = tagged.as_object_mut() {
+        let mut tags = match root.remove(field) {
+            Some(JsonValue::Array(tags)) => tags,
+            Some(JsonValue::String(text)) => text
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(JsonValue::from)
+                .collect(),
+            _ => Vec::new(),
+        };
+        tags.push(JsonValue::from(tag));
+        root.insert(field.to_string(), JsonValue::Array(tags));
+    }
+    tagged
 }
 
 #[derive(Debug, Clone)]
@@ -83,5 +165,19 @@ pub struct DispatchResult {
 pub trait TicketConnector: Send + Sync {
     fn target_system(&self) -> servcat_model::TargetSystem;
 
-    async fn dispatch(&self, payload: &JsonValue) -> Result<DispatchResult, ConnectorError>;
+    /// Creates the ticket, marked with `reference` in whatever way
+    /// `find_existing` can look up.
+    async fn dispatch(
+        &self,
+        payload: &JsonValue,
+        reference: &str,
+    ) -> Result<DispatchResult, ConnectorError>;
+
+    /// The ticket an earlier `dispatch` with this `reference` created, if
+    /// any. Asked before trying again after a failure that may in fact have
+    /// gone through.
+    async fn find_existing(
+        &self,
+        reference: &str,
+    ) -> Result<Option<DispatchResult>, ConnectorError>;
 }

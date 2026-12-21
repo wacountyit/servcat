@@ -18,11 +18,16 @@ use crate::{
 const DEADLINE: Duration = Duration::from_secs(10);
 
 async fn assert_times_out(connector: impl TicketConnector) {
-    let result = tokio::time::timeout(DEADLINE, connector.dispatch(&json!({ "summary": "x" })))
-        .await
-        .expect("dispatch hung on an unresponsive target");
+    let result = tokio::time::timeout(
+        DEADLINE,
+        connector.dispatch(&json!({ "summary": "x" }), "servcat-1"),
+    )
+    .await
+    .expect("dispatch hung on an unresponsive target");
     match result {
-        Err(ConnectorError::Transport(err)) => assert!(err.is_timeout(), "{err:?}"),
+        Err(err @ ConnectorError::Transport(_)) => {
+            assert!(err.is_retryable() && err.maybe_delivered(), "{err:?}");
+        }
         other => panic!("expected a timeout, got {other:?}"),
     }
 }
@@ -70,9 +75,12 @@ async fn glpi_ticket_survives_a_hung_session_close() {
     });
 
     let connector = GlpiConnector::new(url, "a".into(), "b".into());
-    let result = tokio::time::timeout(DEADLINE, connector.dispatch(&json!({ "name": "x" })))
-        .await
-        .expect("dispatch hung closing the GLPI session")
-        .expect("ticket was created");
+    let result = tokio::time::timeout(
+        DEADLINE,
+        connector.dispatch(&json!({ "name": "x" }), "servcat-1"),
+    )
+    .await
+    .expect("dispatch hung closing the GLPI session")
+    .expect("ticket was created");
     assert_eq!(result.external_ticket_id, "5");
 }

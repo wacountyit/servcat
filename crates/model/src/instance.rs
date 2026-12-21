@@ -8,6 +8,8 @@ use crate::{Id, Timestamp, sql_enum::sql_string_enum};
 pub enum InstanceStatus {
     InProgress,
     AwaitingApproval,
+    /// Answered and approved; its ticket is queued or being retried.
+    Submitting,
     Completed,
     Rejected,
     Cancelled,
@@ -17,6 +19,7 @@ pub enum InstanceStatus {
 sql_string_enum!(InstanceStatus {
     InProgress => "in_progress",
     AwaitingApproval => "awaiting_approval",
+    Submitting => "submitting",
     Completed => "completed",
     Rejected => "rejected",
     Cancelled => "cancelled",
@@ -30,6 +33,7 @@ impl InstanceStatus {
         match self {
             InstanceStatus::InProgress => "In progress",
             InstanceStatus::AwaitingApproval => "Awaiting approval",
+            InstanceStatus::Submitting => "Submitting to IT",
             InstanceStatus::Completed => "Completed",
             InstanceStatus::Rejected => "Rejected",
             InstanceStatus::Cancelled => "Cancelled",

@@ -18,6 +18,8 @@ pub struct Layout {
     /// Approvals this user may decide right now (their own, plus any they
     /// cover as an active delegate) -- the nav badge.
     pub pending_approvals: i64,
+    /// Tickets given up on, shown to admins in the admin menu.
+    pub failed_tickets: i64,
     pub active_nav: &'static str,
     /// The org's admin-configured display timezone (IANA name, e.g.
     /// `"America/Chicago"`) -- see `crate::timezone`. Templates should
@@ -35,6 +37,11 @@ impl Layout {
         let pending_approvals =
             servcat_db::repositories::approvals::count_pending_for_approver(&state.pool, user.id)
                 .await?;
+        let failed_tickets = if user.is_admin() {
+            servcat_db::repositories::tickets::count_failed(&state.pool).await?
+        } else {
+            0
+        };
         Ok(Self {
             app_name: settings.app_name,
             logo_url: settings.logo_url,
@@ -42,6 +49,7 @@ impl Layout {
             user_role_label: user.roles.labels(),
             is_admin: user.is_admin(),
             pending_approvals,
+            failed_tickets,
             active_nav,
             timezone: settings.timezone,
         })

@@ -420,6 +420,22 @@ async fn existing_users_and_requests_survive_the_role_and_approval_migrations() 
     .execute(&mut *conn)
     .await
     .unwrap();
+    // One ticket cut off mid-send, from before 0017's retries.
+    sqlx::raw_sql(
+        "INSERT INTO workflow_definitions (id, name, definition_json) \
+             VALUES (UNHEX(REPEAT('1', 32)), 'wf', '{}'); \
+         INSERT INTO service_catalog_items (id, name, workflow_definition_id) \
+             VALUES (UNHEX(REPEAT('2', 32)), 'item', UNHEX(REPEAT('1', 32))); \
+         INSERT INTO workflow_instances (id, workflow_definition_id, catalog_item_id, \
+                 requester_user_id, current_step_id, answers_json) \
+             SELECT UNHEX(REPEAT('3', 32)), UNHEX(REPEAT('1', 32)), UNHEX(REPEAT('2', 32)), \
+                 id, 'submit', '{}' FROM users WHERE email = 'req@x'; \
+         INSERT INTO tickets (id, workflow_instance_id, target_system, rendered_payload_json) \
+             VALUES (UNHEX(REPEAT('4', 32)), UNHEX(REPEAT('3', 32)), 'jira', '{}');",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
     drop(conn);
     // Mark 0001-0013 as applied so the migrator continues from 0014.
     sqlx::query(
@@ -458,6 +474,15 @@ async fn existing_users_and_requests_survive_the_role_and_approval_migrations() 
     assert!(roles_of("agent@x").await.has(Role::Agent));
     assert!(!roles_of("agent@x").await.has(Role::Admin));
     assert_eq!(roles_of("req@x").await.granted(), &[] as &[Role]);
+
+    let stuck: (String, String, bool) = sqlx::query_as(
+        "SELECT t.dispatch_status, i.status, t.maybe_delivered FROM tickets t \
+         JOIN workflow_instances i ON i.id = t.workflow_instance_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stuck, ("failed".into(), "failed".into(), true));
 
     migrator.undo(&pool, 13).await.unwrap();
     let (role,): (String,) = sqlx::query_as("SELECT role FROM users WHERE email = 'agent@x'")

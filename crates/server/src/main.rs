@@ -6,6 +6,7 @@ mod child_requests;
 mod config;
 mod connector_registry;
 mod demo_seed;
+mod dispatch;
 mod error;
 mod expiry_handler;
 mod intake_files;
@@ -101,6 +102,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         pool,
         connectors: Arc::new(ConnectorRegistry::from_config(&config.connectors)),
+        dispatch_wake: Arc::new(tokio::sync::Notify::new()),
         notifier,
         mailer,
         uploads_dir: config.uploads_dir.clone(),
@@ -118,6 +120,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     approval_reminders::spawn(state.clone(), Duration::from_secs(15 * 60));
+
+    dispatch::spawn(state.clone(), Duration::from_secs(15));
 
     let app = routes::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(state.config.bind_addr).await?;
