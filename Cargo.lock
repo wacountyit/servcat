@@ -2071,6 +2071,7 @@ name = "servcat-connectors"
 version = "0.1.1"
 dependencies = [
  "async-trait",
+ "chrono",
  "reqwest",
  "serde",
  "serde_json",
@@ -2126,6 +2127,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "hex",
+ "hmac",
  "jsonwebtoken",
  "rand 0.8.8",
  "reqwest",

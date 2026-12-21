@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use serde_json::Value as JsonValue;
-use servcat_model::TargetSystem;
+use serde_json::{Value as JsonValue, json};
+use servcat_model::{TargetSystem, TicketProgress, TicketState};
 
 use crate::{
-    ConnectorError, DispatchResult, TicketConnector, http_client, read_json, rejects_field,
-    with_tag,
+    ConnectorError, DispatchResult, TicketConnector, http_client, parse_time, read_json,
+    read_ticket, rejects_field, ticket_body::html_text, with_tag,
 };
 
 /// Freshservice REST API v2 (`/api/v2/tickets`, API-key basic auth with a
@@ -97,5 +97,63 @@ impl TicketConnector for FreshserviceConnector {
             .first()
             .map(|ticket| self.ticket(ticket.get("id")))
             .transpose()
+    }
+
+    fn reports_status(&self) -> bool {
+        true
+    }
+
+    async fn fetch_status(&self, ticket_id: &str) -> Result<Option<TicketState>, ConnectorError> {
+        let response = self
+            .client
+            .get(format!("{}/api/v2/tickets/{ticket_id}", self.base_url))
+            .basic_auth(&self.api_key, Some("X"))
+            .send()
+            .await?;
+        let Some(body) = read_ticket(response).await? else {
+            return Ok(None);
+        };
+        let ticket = &body["ticket"];
+        if ticket["deleted"] == json!(true) {
+            return Ok(None);
+        }
+        let (progress, name) = match ticket["status"].as_i64() {
+            Some(2) => (TicketProgress::Submitted, Some("Open")),
+            Some(3) => (TicketProgress::InProgressIt, Some("Pending")),
+            Some(4) => (TicketProgress::Resolved, Some("Resolved")),
+            Some(5) => (TicketProgress::Closed, Some("Closed")),
+            // One the account added itself; only its number is given.
+            Some(_) => (TicketProgress::InProgressIt, None),
+            None => {
+                return Err(ConnectorError::UnexpectedResponse(
+                    "missing ticket status in Freshservice response".into(),
+                ));
+            }
+        };
+        Ok(Some(TicketState {
+            progress,
+            name: name.map(str::to_string),
+            updated_at: parse_time(ticket.get("updated_at")),
+        }))
+    }
+
+    fn accepts_comments(&self) -> bool {
+        true
+    }
+
+    /// As a private note: Freshservice emails public ones to the ticket's
+    /// requester, who is usually the person who wrote it.
+    async fn add_comment(&self, ticket_id: &str, text: &str) -> Result<(), ConnectorError> {
+        let response = self
+            .client
+            .post(format!(
+                "{}/api/v2/tickets/{ticket_id}/notes",
+                self.base_url
+            ))
+            .basic_auth(&self.api_key, Some("X"))
+            .json(&json!({ "body": html_text(text), "private": true }))
+            .send()
+            .await?;
+        read_json(response).await.map(drop)
     }
 }

@@ -9,6 +9,7 @@ installing it, see [README.md](README.md); for how it's built,
 - [Self-help checklists](#self-help-checklists)
 - [Roles, departments, and approval chains](#roles-departments-and-approval-chains)
 - [Ticket dispatch](#ticket-dispatch)
+- [After it's submitted](#after-its-submitted)
 - [Audit log](#audit-log)
 - [Signing in](#signing-in)
 - [Organization branding](#organization-branding)
@@ -36,7 +37,8 @@ Pages, by role:
   step renders as one form and each `Group` step as one screen of related
   fields, matching how `workflow-engine` actually advances an instance),
   `/approvals` (decide anything resolved to you, regardless of role --
-  same as the JSON API).
+  same as the JSON API), `/account/notifications` (which emails you get).
+- **Agent and admin**: `/staff/requests`, every request, with filters.
 - **Admin** (`/admin/users`, `/admin/departments`, `/admin/catalog`,
   `/admin/workflows`, `/admin/dispatch`, `/admin/settings`,
   `/admin/audit-log`): user/
@@ -148,6 +150,67 @@ can't know your Jira project or GLPI entity. Until one is set, the first
 request for each will appear on the Dispatch page as failed; set the target
 and mapping there and tick "Also save these changes to the workflow".
 
+## After it's submitted
+
+**Status.** A request follows its ticket: "With IT", "IT is working on it",
+"Resolved", "Closed", with the ticket number, IT's own name for the status,
+and when it last changed. Below it is a timeline of everything that has
+happened to the request.
+
+ServCat asks Jira, GLPI and Freshservice itself, using the connection it
+already has, so nothing needs setting up. It asks about a ticket that
+changed recently every 5 minutes (`TICKET_STATUS_POLL_SECONDS`), slowing to
+hourly for a quiet one. Resolved tickets are watched for 30 days, and closed
+ones for 7, in case they're reopened.
+
+| Shown as | Jira status category | GLPI | Freshservice |
+| --- | --- | --- | --- |
+| With IT | To Do | New | Open |
+| IT is working on it | In Progress | Processing, Pending | Pending, and any status you added |
+| Resolved | Done | Solved | Resolved |
+| Closed | Done, if the status is named "Closed" | Closed | Closed |
+
+**Webhooks (optional)** make a change show up within seconds. Set the
+secret in `.env`, restart, then point the ticketing system at
+`https://<your ServCat>/api/hooks/<system>`:
+
+- **Jira**: System > WebHooks, URL `.../api/hooks/jira`, the "Issue
+  updated" event, and `JIRA_HOOK_SECRET` as the secret.
+- **Freshservice**: a Workflow Automator rule that triggers a webhook to
+  `.../api/hooks/freshservice` when a ticket's status changes, with the
+  header `Authorization: Bearer <FRESHSERVICE_HOOK_SECRET>` and the JSON body
+  `{"ticket_id": "<the ticket id placeholder>"}`.
+- **Your own webhook receiver** can't be asked, so it has to report changes,
+  signed with `WEBHOOK_HOOK_SECRET`; see
+  [docs/API.md](docs/API.md#reporting-a-tickets-status). Without that,
+  requests sent to it are "Completed" as soon as they're delivered.
+
+**Comments.** The requester, approvers and staff can talk on the request.
+What they write is also added to its ticket (a private note in
+Freshservice), unless `SEND_COMMENTS_TO_TICKETS=false`. Comments written in
+the ticketing system don't come back.
+
+**Asking for more information.** An approver can ask instead of deciding.
+The request shows "Needs your reply", and the approval's reminder and
+expiry stop until the requester answers.
+
+**Withdrawing.** The requester, or an admin, can withdraw a request until it's
+resolved. Before it reaches IT, it's simply never sent. After, a comment on
+the ticket tells IT; ServCat doesn't close the ticket. It's refused while a
+ticket may or may not have got through, and for webhook targets, which can't
+be told. Linked requests opened from it (a new hire's laptop, say) are
+withdrawn separately.
+
+**Emails.** Requesters hear when a request is received, approved, with IT,
+and resolved, and everyone in a conversation hears about comments; each can
+be turned off under "Email settings". Rejections, questions holding up a
+request, approvals and failed tickets are always sent.
+
+**Finding requests.** Agents and admins get "All Requests": search by person,
+service or ticket number, and filter by status, service, department and
+date. "Quiet for" finds open requests nothing has happened to for some
+number of days.
+
 ## Audit log
 
 `/admin/audit-log` answers who changed something, who approved a request,
@@ -159,8 +222,8 @@ ServCat.
   and ticket re-sends. Edits show each field before and after; saving a
   form without changing anything records nothing. Self-help checklist edits
   record that the list changed and its new version, not the wording.
-- **Decisions**: every approval, rejection (with its reason) and expiry,
-  listed against the request.
+- **Decisions**: every approval, rejection (with its reason), expiry,
+  question to the requester and withdrawal, listed against the request.
 - **Sign-ins**: successful, failed and blocked, password and SSO, plus password
   resets and self-registration.
 - **Tickets**: each one delivered or given up on. Retries in between only
@@ -306,8 +369,9 @@ payloads, the audit log, or anything else on-disk.
 - **Attachments in the target system**: an attached file is linked from
   the ticket body (served to staff after sign-in), not uploaded to
   Jira/GLPI/Freshservice as an attachment.
-- **No status coming back**: a request is "Completed" once its ticket is
-  created, not when IT resolves it.
+- **Comments go one way**: from ServCat to the ticket, not back.
+- **Requests from before status syncing** stay "Completed"; only tickets
+  created since are followed.
 - **Workflows can't be edited**, only created and published; a ticket's
   target and field mapping can be corrected from the Dispatch page.
 - **Directory sync**: roles, managers and departments are set by hand.

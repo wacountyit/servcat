@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Json, Router,
@@ -24,6 +27,9 @@ use crate::{
     state::AppState,
 };
 
+/// What the mock answers a GET of each path with.
+pub type Answers = Arc<Mutex<HashMap<String, (u16, JsonValue)>>>;
+
 pub type Captured = Arc<Mutex<Vec<(String, JsonValue)>>>;
 
 /// How the mock ticketing systems behave.
@@ -42,7 +48,7 @@ pub enum Mock {
 
 /// Records every notification instead of sending it: `approval:<email>`,
 /// `reminder:<email>`, `rejected:<email>:<reason>`,
-/// `dispatch_failed:<email>:<how many>`.
+/// `dispatch_failed:<email>:<how many>`, `update:<email>:<subject>`.
 #[derive(Default)]
 pub struct RecordingNotifier(pub Mutex<Vec<String>>);
 
@@ -73,6 +79,13 @@ impl servcat_approvals::ApprovalNotifier for RecordingNotifier {
             ctx.failures.len()
         ));
     }
+
+    async fn notify_request_update(&self, ctx: &servcat_approvals::RequestUpdateNotification<'_>) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("update:{}:{}", ctx.recipient.email, ctx.subject));
+    }
 }
 
 pub struct TestApp {
@@ -80,6 +93,7 @@ pub struct TestApp {
     pub router: Router,
     pub captured: Captured,
     pub mock: Arc<Mutex<Mock>>,
+    pub answers: Answers,
     pub notifications: Arc<RecordingNotifier>,
     admin_pool: Pool,
     db_name: String,
@@ -117,7 +131,9 @@ impl TestApp {
 
         let captured: Captured = Arc::new(Mutex::new(Vec::new()));
         let mock = Arc::new(Mutex::new(Mock::Up));
-        let mock_url = spawn_mock_ticket_systems(captured.clone(), mock.clone()).await;
+        let answers = Answers::default();
+        let mock_url =
+            spawn_mock_ticket_systems(captured.clone(), mock.clone(), answers.clone()).await;
         let uploads_dir = std::env::temp_dir().join(&db_name);
 
         let config = AppConfig {
@@ -145,7 +161,12 @@ impl TestApp {
                 glpi_user_token: Some("user".into()),
                 freshservice_base_url: Some(mock_url.clone()),
                 freshservice_api_key: Some("key".into()),
+                webhook_hook_secret: None,
+                jira_hook_secret: Some("jira-hook-secret".into()),
+                freshservice_hook_secret: Some("freshservice-hook-secret".into()),
             },
+            ticket_status_poll_seconds: 300,
+            send_comments_to_tickets: true,
             smtp: None,
             app_base_url: Some("https://servcat.example".into()),
             cookie_secure: true,
@@ -172,6 +193,7 @@ impl TestApp {
             router,
             captured,
             mock,
+            answers,
             notifications,
             admin_pool,
             db_name,
@@ -404,6 +426,15 @@ impl TestApp {
         *self.mock.lock().unwrap() = mock;
     }
 
+    /// Changes this server's settings after setup.
+    pub fn reconfigure(&mut self, change: impl FnOnce(&mut AppConfig)) {
+        let mut config = (*self.state.config).clone();
+        change(&mut config);
+        self.state.connectors = Arc::new(ConnectorRegistry::from_config(&config.connectors));
+        self.state.config = Arc::new(config);
+        self.router = crate::routes::build_router(self.state.clone());
+    }
+
     /// Runs the dispatch worker once (tests don't run it in the background).
     pub async fn deliver(&self) {
         crate::dispatch::run_once(&self.state).await.unwrap();
@@ -446,9 +477,14 @@ impl TestApp {
 /// system would (just enough for its connector to parse an id out), and
 /// records `(path, json body)` for every ticket-creating request. Searches
 /// are answered from what was recorded.
-async fn spawn_mock_ticket_systems(captured: Captured, mock: Arc<Mutex<Mock>>) -> String {
+async fn spawn_mock_ticket_systems(
+    captured: Captured,
+    mock: Arc<Mutex<Mock>>,
+    answers: Answers,
+) -> String {
     let handler = move |request: Request<Body>| {
         let captured = captured.clone();
+        let answers = answers.clone();
         let mode = *mock.lock().unwrap();
         async move {
             let path = request.uri().path().to_string();
@@ -480,6 +516,9 @@ async fn spawn_mock_ticket_systems(captured: Captured, mock: Arc<Mutex<Mock>>) -
             };
             if status != StatusCode::OK {
                 return (status, Json(json!({ "error": "mock" })));
+            }
+            if let Some((status, answer)) = answers.lock().unwrap().get(&path) {
+                return (StatusCode::from_u16(*status).unwrap(), Json(answer.clone()));
             }
             let search = match path.as_str() {
                 "/rest/api/3/search/jql" => Some(json!({

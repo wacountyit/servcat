@@ -18,6 +18,7 @@ mod audit;
 mod audit_tamper;
 mod dispatch;
 mod harness;
+mod lifecycle;
 mod login_limit;
 mod roles;
 mod security;

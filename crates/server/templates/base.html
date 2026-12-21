@@ -18,12 +18,16 @@
         <a href="/catalog" class="{% if layout.active_nav == "catalog" %}active{% endif %}">Catalog</a>
         <a href="/requests" class="{% if layout.active_nav == "requests" %}active{% endif %}">My Requests</a>
         <a href="/approvals" class="{% if layout.active_nav == "approvals" %}active{% endif %}">Approvals{% if layout.pending_approvals > 0 %} <span class="nav-badge" aria-label="{{ layout.pending_approvals }} waiting on you">{{ layout.pending_approvals }}</span>{% endif %}</a>
+        {% if layout.is_staff %}
+        <a href="/staff/requests" class="{% if layout.active_nav == "staff" %}active{% endif %}">All Requests</a>
+        {% endif %}
         {% if layout.is_admin %}
         <a href="/admin/users" class="{% if layout.active_nav == "admin" %}active{% endif %}">Admin</a>
         {% endif %}
       </nav>
       <div class="account">
         <span class="user">{{ layout.user_display_name }} <small>({{ layout.user_role_label }})</small></span>
+        <a href="/account/notifications">Email settings</a>
         <form method="post" action="/logout"><button type="submit" class="link-button">Sign out</button></form>
       </div>
     </div>

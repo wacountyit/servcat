@@ -5,7 +5,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
 use servcat_db::{Pool, repositories::audit};
-use servcat_model::{AuditActor, AuditFilter, NewAuditLogEntry};
+use servcat_model::{AuditActor, AuditFilter, NewAuditLogEntry, Timestamp};
 use uuid::Uuid;
 
 use crate::{client_info::ClientInfo, error::ApiError, timezone};
@@ -131,6 +131,30 @@ pub async fn record_failed_login(
     .await
 }
 
+/// When the days `from` to `to` (each `YYYY-MM-DD` or blank, both included)
+/// begin and end in `tz`.
+pub fn day_range(
+    from: &str,
+    to: &str,
+    tz: &str,
+) -> Result<(Option<Timestamp>, Option<Timestamp>), ApiError> {
+    let date = |value: &str| {
+        let value = value.trim();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        value.parse::<NaiveDate>().map(Some).map_err(|_| {
+            ApiError::BadRequest(format!("'{value}' is not a date (expected YYYY-MM-DD)"))
+        })
+    };
+    Ok((
+        date(from)?.map(|d| timezone::start_of_day(d, tz)),
+        date(to)?
+            .and_then(|d| d.succ_opt())
+            .map(|d| timezone::start_of_day(d, tz)),
+    ))
+}
+
 /// The filters as they arrive in a query string. Blank means unset, since
 /// that's what an untouched form field submits.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -150,15 +174,7 @@ pub struct AuditQuery {
 impl AuditQuery {
     pub fn filter(&self, tz: &str) -> Result<AuditFilter, ApiError> {
         let text = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
-        let date = |value: &str| {
-            text(value)
-                .map(|v| {
-                    v.parse::<NaiveDate>().map_err(|_| {
-                        ApiError::BadRequest(format!("'{v}' is not a date (expected YYYY-MM-DD)"))
-                    })
-                })
-                .transpose()
-        };
+        let (from, before) = day_range(&self.from, &self.to, tz)?;
         Ok(AuditFilter {
             actor: text(&self.actor)
                 .map(|v| match v.as_str() {
@@ -172,10 +188,8 @@ impl AuditQuery {
             action: text(&self.action),
             entity_type: text(&self.entity_type),
             entity_id: text(&self.entity_id),
-            from: date(&self.from)?.map(|d| timezone::start_of_day(d, tz)),
-            before: date(&self.to)?
-                .and_then(|d| d.succ_opt())
-                .map(|d| timezone::start_of_day(d, tz)),
+            from,
+            before,
         })
     }
 

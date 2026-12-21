@@ -11,14 +11,15 @@ use servcat_connectors::{
 use servcat_db::{
     Pool,
     repositories::{
-        catalog, checklists, instances, intake_uploads, tickets as tickets_repo, users,
-        workflow_definitions,
+        catalog, checklists, instances, intake_uploads,
+        request_events::{self, NewEvent},
+        tickets as tickets_repo, users, workflow_definitions,
     },
 };
 use servcat_model::{
-    ApprovalDecision, ApprovalStatus, EndOutcome, FileAnswer, FormField, InputType, InstanceStatus,
-    PendingApproval, SelfHelpAttestation, SelfHelpRecord, StepKind, TargetSystem, User,
-    WorkflowDefinition, WorkflowInstance,
+    ApprovalDecision, ApprovalStatus, DispatchStatus, EndOutcome, FileAnswer, FormField, InputType,
+    InstanceStatus, PendingApproval, RequestEventKind, SelfHelpAttestation, SelfHelpRecord,
+    StepKind, TargetSystem, TicketProgress, User, WorkflowDefinition, WorkflowInstance,
 };
 use servcat_workflow_engine::{self as engine, Outcome};
 use uuid::Uuid;
@@ -374,15 +375,42 @@ async fn resume_after_approval_inner(
         .await?
         .ok_or(ApiError::Internal)?;
     let answers = answers_map(&instance.answers_json);
+    // Withdrawn between the decision and now.
+    if instance.status != InstanceStatus::AwaitingApproval {
+        return Err(moved_on());
+    }
+    instances::clear_info_request(deps.pool, instance.id).await?;
+    let decided = NewEvent {
+        actor: (approval.status != ApprovalStatus::Expired).then(|| {
+            approval
+                .decided_by_user_id
+                .unwrap_or(approval.approver_user_id)
+        }),
+        body: approval
+            .comment
+            .as_deref()
+            .filter(|_| approval.status != ApprovalStatus::Expired),
+        ..NewEvent::new(RequestEventKind::Rejected)
+    };
 
     if approval.chain_step_id.is_some() {
+        let label = step_label(deps, approval).await?;
+        let decided = NewEvent {
+            kind: if approval.status == ApprovalStatus::Approved {
+                RequestEventKind::StepApproved
+            } else {
+                RequestEventKind::Rejected
+            },
+            detail: Some(&label),
+            ..decided
+        };
+        request_events::add_or_log(deps.pool, instance.id, &decided).await;
         let requester = users::get_by_id(deps.pool, instance.requester_user_id)
             .await?
             .ok_or(ApiError::Internal)?;
         return match approval_chain::on_decided(deps, approval, &instance, &requester).await? {
             approval_chain::Decided::Continue => Ok(instance),
             approval_chain::Decided::Rejected => {
-                let label = step_label(deps, approval).await?;
                 approval_chain::notify_rejection(deps, &instance, approval, &label).await?;
                 instances::save_progress(
                     deps.pool,
@@ -395,6 +423,11 @@ async fn resume_after_approval_inner(
                 .ok_or_else(moved_on)
             }
             approval_chain::Decided::Complete => {
+                let approved = NewEvent {
+                    email: true,
+                    ..NewEvent::new(RequestEventKind::Approved)
+                };
+                request_events::add_or_log(deps.pool, instance.id, &approved).await;
                 apply_outcome(
                     deps,
                     &definition,
@@ -418,6 +451,17 @@ async fn resume_after_approval_inner(
     }
     let (next_step_id, outcome) =
         engine::resume_after_approval(&definition.graph, &approval.step_id, &answers, decision)?;
+    let approved = approval.status == ApprovalStatus::Approved;
+    let decided = NewEvent {
+        kind: match (approved, &outcome) {
+            (true, Outcome::AwaitingApproval { .. }) => RequestEventKind::StepApproved,
+            (true, _) => RequestEventKind::Approved,
+            (false, _) => RequestEventKind::Rejected,
+        },
+        email: approved && !matches!(outcome, Outcome::AwaitingApproval { .. }),
+        ..decided
+    };
+    request_events::add_or_log(deps.pool, instance.id, &decided).await;
 
     apply_outcome(
         deps,
@@ -486,6 +530,7 @@ pub(crate) async fn apply_outcome(
                 let settings = servcat_db::repositories::org_settings::get(deps.pool).await?;
                 return Err(approval_chain::routing_error(err, &settings, &requester));
             }
+            instances::mark_submitted(deps.pool, instance_id, true).await?;
 
             instances::save_progress(
                 deps.pool,
@@ -520,6 +565,7 @@ pub(crate) async fn apply_outcome(
                 approval_chain::Gate::Awaiting => Some(InstanceStatus::AwaitingApproval),
                 approval_chain::Gate::Rejected => Some(InstanceStatus::Rejected),
             };
+            instances::mark_submitted(deps.pool, instance_id, true).await?;
             if let Some(status) = waiting {
                 return instances::save_progress(
                     deps.pool,
@@ -538,7 +584,10 @@ pub(crate) async fn apply_outcome(
         Outcome::Finished {
             outcome: end_outcome,
         } => {
-            let status = end_status(end_outcome);
+            let status = end_status(deps, instance_id, end_outcome).await?;
+            if status == InstanceStatus::Completed {
+                instances::mark_submitted(deps.pool, instance_id, true).await?;
+            }
             instances::save_progress(
                 deps.pool,
                 instance_id,
@@ -617,7 +666,7 @@ pub async fn resume_after_dispatch(deps: &Deps<'_>, instance_id: Uuid) -> Result
         &answers,
     )?;
     let status = match &outcome {
-        Outcome::Finished { outcome } => end_status(*outcome),
+        Outcome::Finished { outcome } => end_status(deps, instance.id, *outcome).await?,
         _ => InstanceStatus::InProgress,
     };
     let moved = instances::finish_submitting(deps.pool, instance.id, &step_id, status).await?;
@@ -655,12 +704,29 @@ pub async fn resume_ready(deps: &Deps<'_>, instance: &WorkflowInstance) -> Resul
     Ok(())
 }
 
-fn end_status(outcome: EndOutcome) -> InstanceStatus {
-    match outcome {
-        EndOutcome::Completed => InstanceStatus::Completed,
+/// Where a request stands once its workflow ends. One whose ticket can be
+/// followed isn't finished: it's wherever IT has got to.
+async fn end_status(
+    deps: &Deps<'_>,
+    instance_id: Uuid,
+    outcome: EndOutcome,
+) -> Result<InstanceStatus, ApiError> {
+    Ok(match outcome {
+        EndOutcome::Completed => tickets_repo::get_by_instance_id(deps.pool, instance_id)
+            .await?
+            .filter(|t| {
+                t.dispatch_status == DispatchStatus::Sent
+                    && t.target_system
+                        .is_some_and(|target| deps.connectors.follows_status(target))
+            })
+            .map_or(InstanceStatus::Completed, |t| {
+                t.progress
+                    .unwrap_or(TicketProgress::Submitted)
+                    .instance_status()
+            }),
         EndOutcome::Rejected => InstanceStatus::Rejected,
         EndOutcome::Cancelled => InstanceStatus::Cancelled,
-    }
+    })
 }
 
 /// Tera reports only "failed to render" at the top; the useful part (which

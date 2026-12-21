@@ -11,7 +11,8 @@
   </div>
   <div class="card">
     <h2 style="margin-top:0">My requests</h2>
-    <p>{{ open_request_count }} open request{% if open_request_count != 1 %}s{% endif %}.</p>
+    <p>{{ open_request_count }} open request{% if open_request_count != 1 %}s{% endif %}.{% if needs_reply_count > 0 %}
+      <a href="/requests?state=needs_reply"><strong>{{ needs_reply_count }} need{% if needs_reply_count == 1 %}s{% endif %} your reply</strong></a>.{% endif %}</p>
     <a class="button-secondary" href="/requests">View my requests</a>
   </div>
   <div class="card">

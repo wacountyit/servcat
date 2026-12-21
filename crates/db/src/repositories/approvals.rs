@@ -16,7 +16,7 @@ const SELECT_PA: &str = "SELECT pa.id, pa.workflow_instance_id, pa.step_id, pa.c
 /// department-head chain step -- that department's delegate, while
 /// delegation is active or once the step has been escalated to them.
 /// Never the requester (`wi.requester_user_id <> ?`), whoever they are.
-const DECIDER_FILTER: &str = "pa.status = 'pending' \
+const DECIDER_FILTER: &str = "pa.status = 'pending' AND wi.status = 'awaiting_approval' \
      AND wi.requester_user_id <> ? \
      AND (pa.approver_user_id = ? OR EXISTS ( \
          SELECT 1 FROM instance_approval_steps s JOIN departments d ON d.id = s.department_id \
@@ -156,10 +156,13 @@ pub async fn supersede_all_pending(pool: &Pool, workflow_instance_id: Uuid) -> R
 
 /// Approvals whose `expires_at` has passed and are still `pending` -- polled
 /// by the approvals crate's background task to auto-expire and resume the
-/// owning instance down its `on_reject` path.
+/// owning instance down its `on_reject` path. The clock is stopped while an
+/// approver waits for an answer from the requester.
 pub async fn list_expired(pool: &Pool) -> Result<Vec<PendingApproval>, DbError> {
     let approvals = sqlx::query_as::<_, PendingApproval>(&format!(
-        "{SELECT} WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP"
+        "{SELECT_PA} JOIN workflow_instances wi ON wi.id = pa.workflow_instance_id \
+         WHERE pa.status = 'pending' AND pa.expires_at IS NOT NULL \
+           AND pa.expires_at <= CURRENT_TIMESTAMP AND wi.info_requested_at IS NULL"
     ))
     .fetch_all(pool)
     .await?;

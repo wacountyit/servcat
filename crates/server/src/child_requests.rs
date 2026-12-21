@@ -96,6 +96,8 @@ pub async fn spawn(
         )
         .await?;
         instances::set_parent(deps.pool, child.id, parent.id).await?;
+        // Even if it can't be started, so staff see it among the rest.
+        instances::mark_submitted(deps.pool, child.id, false).await?;
 
         let requested_for = answers
             .get("employee_name")

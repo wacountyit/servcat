@@ -6,17 +6,25 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use servcat_db::repositories::instances;
-use servcat_model::{FileAnswer, StartWorkflowInstance, SubmitAnswer, WorkflowInstance};
+use serde::Deserialize;
+use servcat_db::repositories::{instances, request_events};
+use servcat_model::{
+    FileAnswer, RequestEvent, StartWorkflowInstance, SubmitAnswer, WorkflowInstance,
+};
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, error::ApiError, intake_files, orchestrator, state::AppState};
+use crate::{
+    auth::AuthUser, error::ApiError, intake_files, orchestrator, request_ops, state::AppState,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/instances", get(list_mine).post(start))
         .route("/instances/{id}", get(get_one))
         .route("/instances/{id}/answers", post(submit_answer))
+        .route("/instances/{id}/withdraw", post(withdraw))
+        .route("/instances/{id}/timeline", get(timeline))
+        .route("/instances/{id}/comments", post(comment))
         .route(
             "/instances/{id}/uploads/{field_key}",
             post(upload_file).layer(DefaultBodyLimit::max(
@@ -56,25 +64,51 @@ async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WorkflowInstance>, ApiError> {
-    let instance = instances::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
+    Ok(Json(
+        request_ops::load(&state.pool, &auth_user.0, id).await?,
+    ))
+}
 
-    let is_owner = instance.requester_user_id == auth_user.0.id;
-    let is_staff = auth_user.0.is_staff();
-    if !is_owner
-        && !is_staff
-        && !servcat_db::repositories::approvals::is_involved_approver(
-            &state.pool,
-            instance.id,
-            auth_user.0.id,
-        )
-        .await?
-    {
-        return Err(ApiError::Forbidden);
-    }
+#[derive(Deserialize)]
+struct Withdraw {
+    reason: Option<String>,
+}
 
-    Ok(Json(instance))
+async fn withdraw(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<Withdraw>,
+) -> Result<Json<WorkflowInstance>, ApiError> {
+    Ok(Json(
+        request_ops::withdraw(&state, &auth_user.0, id, req.reason.as_deref()).await?,
+    ))
+}
+
+async fn timeline(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<RequestEvent>>, ApiError> {
+    request_ops::load(&state.pool, &auth_user.0, id).await?;
+    Ok(Json(
+        request_events::list_for_instance(&state.pool, id).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct NewComment {
+    comment: String,
+}
+
+async fn comment(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<NewComment>,
+) -> Result<Json<Vec<RequestEvent>>, ApiError> {
+    request_ops::comment(&state, &auth_user.0, id, &req.comment).await?;
+    timeline(auth_user, State(state), Path(id)).await
 }
 
 async fn submit_answer(

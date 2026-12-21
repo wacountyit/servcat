@@ -193,14 +193,18 @@ pub async fn skip_remaining(pool: &Pool, workflow_instance_id: Uuid) -> Result<(
 }
 
 /// Active steps that have been pending since before `older_than` and not
-/// reminded yet -- polled by the server's reminder task.
+/// reminded yet -- polled by the server's reminder task. Not while the
+/// requester owes the approver an answer.
 pub async fn due_for_reminder(
     pool: &Pool,
     older_than: DateTime<Utc>,
 ) -> Result<Vec<InstanceApprovalStep>, DbError> {
     let steps = sqlx::query_as::<_, InstanceApprovalStep>(&format!(
         "{SELECT_INSTANCE} WHERE status = 'pending' AND reminded_at IS NULL \
-         AND activated_at IS NOT NULL AND activated_at <= ?"
+         AND activated_at IS NOT NULL AND activated_at <= ? \
+         AND NOT EXISTS (SELECT 1 FROM workflow_instances wi \
+            WHERE wi.id = instance_approval_steps.workflow_instance_id \
+              AND wi.info_requested_at IS NOT NULL)"
     ))
     .bind(older_than)
     .fetch_all(pool)

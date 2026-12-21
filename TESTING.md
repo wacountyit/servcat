@@ -51,6 +51,10 @@ They also cover ticket dispatch (`dispatch.rs`): an outage losing and
 duplicating nothing on any connector, a ticket created despite an error, a
 crash mid-send, interrupted requests, and fixing and re-sending failures.
 
+They also cover life after submission (`lifecycle.rs`): following tickets in
+each system, webhook signatures and replays, withdrawing at every stage,
+questions that hold an approval, comments, emails, and the staff list.
+
 They cover: the self-help gate (no attestation, a missing item, a stale
 version, an edited checklist, and an unknown bypass all get 422; a complete
 attestation or a valid bypass gets 200; urgent/request items are never
@@ -237,6 +241,20 @@ API; there is no frontend in this repo yet to click through.
       ticketing system for it finds the ticket.
 - [ ] Break a field mapping, submit, then fix and re-send it from
       `/admin/dispatch`. With SMTP on, admins got one email about it.
+
+### After submission (against your real ticketing system)
+
+The tests use stand-ins for Jira, GLPI and Freshservice, so check these once
+with yours.
+
+- [ ] Move a ticket to in progress, then resolved. The request follows within
+      about 5 minutes, and with a webhook set up, within about 15 seconds.
+- [ ] Comment on a request: it appears on the ticket. In Freshservice it's a
+      private note.
+- [ ] Withdraw a request that has a ticket: the ticket gets a comment saying
+      so, and stays open.
+- [ ] With SMTP on, one request sends "Request received", "With IT" and
+      "Resolved" emails with working links.
 
 ### Workflow graph builder (`/admin/workflows`)
 

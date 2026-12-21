@@ -15,6 +15,7 @@ pub struct Layout {
     pub user_display_name: String,
     pub user_role_label: String,
     pub is_admin: bool,
+    pub is_staff: bool,
     /// Approvals this user may decide right now (their own, plus any they
     /// cover as an active delegate) -- the nav badge.
     pub pending_approvals: i64,
@@ -58,6 +59,7 @@ impl Layout {
             user_display_name: user.display_name.clone(),
             user_role_label: user.roles.labels(),
             is_admin: user.is_admin(),
+            is_staff: user.is_staff(),
             pending_approvals,
             failed_tickets,
             setup_account,

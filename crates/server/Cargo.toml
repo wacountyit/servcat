@@ -38,6 +38,7 @@ jsonwebtoken.workspace = true
 argon2.workspace = true
 rand.workspace = true
 sha2 = "0.10"
+hmac = "0.12"
 hex = "0.4"
 sqlx.workspace = true
 async-trait.workspace = true

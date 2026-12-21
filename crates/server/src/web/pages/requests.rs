@@ -2,17 +2,20 @@ use std::collections::HashMap;
 
 use askama::Template;
 use axum::{
-    Router,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    Form, Router,
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::{Map, Value as JsonValue};
-use servcat_db::repositories::{catalog, tickets as tickets_repo, workflow_definitions};
+use servcat_db::repositories::{
+    catalog, instances, request_events, tickets as tickets_repo, users, workflow_definitions,
+};
 use servcat_model::{
-    FormField, InputType, InstanceStatus, MAX_INTAKE_UPLOAD_BYTES, StepKind, Ticket,
-    WorkflowDefinition, WorkflowInstance,
+    FormField, InputType, InstanceStatus, MAX_INTAKE_UPLOAD_BYTES, RequestEvent, RequestEventKind,
+    RequestSummary, StepKind, Ticket, WorkflowDefinition, WorkflowInstance,
 };
 use servcat_workflow_engine::{
     FieldError, labels::labelled_answers, validate::format_bytes, validate::is_visible,
@@ -22,10 +25,13 @@ use uuid::Uuid;
 use crate::{
     error::ApiError,
     intake_files, orchestrator,
+    request_ops::{self, RequestQuery},
     state::AppState,
+    timezone::ago,
     web::{
         layout::Layout,
         markdown,
+        paging::Pager,
         render::{WebError, html},
         session::WebUser,
     },
@@ -42,23 +48,100 @@ pub fn routes() -> Router<AppState> {
             )),
         )
         .route("/requests/{id}/files/{upload_id}", get(download_file))
+        .route("/requests/{id}/comments", post(comment))
+        .route("/requests/{id}/withdraw", post(withdraw))
 }
+
+const PAGE_SIZE: i64 = 25;
 
 #[derive(Template)]
 #[template(path = "requests_list.html")]
 struct RequestsListTemplate {
     layout: Layout,
-    requests: Vec<WorkflowInstance>,
+    rows: Vec<RequestRow>,
+    pager: Pager,
+    filtered: bool,
+    query: RequestQuery,
+    states: Vec<Choice>,
+}
+
+struct RequestRow {
+    request: RequestSummary,
+    last_activity: String,
+}
+
+#[derive(Deserialize)]
+pub struct PageQuery {
+    pub page: Option<i64>,
+}
+
+/// Set after a redirect back from saving something.
+#[derive(Deserialize)]
+pub struct SavedQuery {
+    pub saved: Option<String>,
+}
+
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+impl Choice {
+    pub fn new(value: String, label: String, current: &str) -> Self {
+        Choice {
+            selected: value == current,
+            value,
+            label,
+        }
+    }
+}
+
+/// The states a list can be filtered by, with `renamed`'s label replaced.
+pub fn state_choices(current: &str, renamed: &str, label: &str) -> Vec<Choice> {
+    let groups = [
+        ("open", "All open"),
+        ("finished", "All finished"),
+        ("needs_reply", "Waiting on requester"),
+    ];
+    groups
+        .into_iter()
+        .chain(InstanceStatus::ALL.iter().map(|s| (s.as_str(), s.label())))
+        .map(|(value, usual)| {
+            let label = if value == renamed { label } else { usual };
+            Choice::new(value.into(), label.into(), current)
+        })
+        .collect()
 }
 
 async fn list_mine(
     State(state): State<AppState>,
     WebUser(user): WebUser,
+    Query(PageQuery { page }): Query<PageQuery>,
+    Query(query): Query<RequestQuery>,
 ) -> Result<Response, WebError> {
     let layout = Layout::load(&state, &user, "requests").await?;
-    let requests =
-        servcat_db::repositories::instances::list_for_requester(&state.pool, user.id).await?;
-    Ok(html(RequestsListTemplate { layout, requests }))
+    let mut filter = query.filter(&layout.timezone)?;
+    filter.requester = Some(user.id);
+    let filters = query.encode();
+    let total = instances::count(&state.pool, &filter).await?;
+    let pager = Pager::new("/requests", &filters, page, total, PAGE_SIZE);
+    let rows = instances::search(&state.pool, &filter, pager.page - 1, PAGE_SIZE)
+        .await?
+        .into_iter()
+        .map(|request| RequestRow {
+            last_activity: ago(&request.last_activity_at),
+            request,
+        })
+        .collect();
+    Ok(html(RequestsListTemplate {
+        layout,
+        rows,
+        pager,
+        filtered: !filters.is_empty(),
+        states: state_choices(&query.state, "needs_reply", "Needs my reply"),
+        query,
+    }))
 }
 
 struct OptionView {
@@ -296,6 +379,68 @@ struct RequestDetailTemplate {
     /// dispatch failed but not the raw connector error, which can contain
     /// internal details (auth failures, target-system URLs, etc).
     ticket_error: Option<String>,
+    /// "With IT", once IT has it: the ticket, and when it last changed.
+    with_it: Option<WithIt>,
+    /// The question an approver is waiting on the requester to answer.
+    question: Option<Entry>,
+    timeline: Vec<Entry>,
+    is_owner: bool,
+    can_comment: bool,
+    can_withdraw: bool,
+    /// What withdrawing will do, before it's done.
+    withdraw_hint: &'static str,
+}
+
+struct WithIt {
+    ticket_id: String,
+    ticket_url: Option<String>,
+    status: Option<String>,
+    updated: String,
+}
+
+struct Entry {
+    kind: &'static str,
+    title: String,
+    body: Option<String>,
+    when: String,
+    /// Shown to staff: it didn't make it onto the ticket.
+    push_error: Option<String>,
+}
+
+/// What happened, in a line.
+pub fn describe(event: &RequestEvent, who: Option<&str>) -> String {
+    use RequestEventKind as E;
+    let detail = event.detail.as_deref();
+    let someone = who.unwrap_or("Someone");
+    match event.kind {
+        E::Submitted => "Submitted".into(),
+        E::StepApproved => format!(
+            "{someone} approved the {} step",
+            detail.unwrap_or("approval")
+        ),
+        E::Approved => match who {
+            Some(who) => format!("{who} approved it"),
+            None => "Fully approved".into(),
+        },
+        E::Rejected => match (who, detail) {
+            (Some(who), Some(step)) => format!("{who} turned it down at the {step} step"),
+            (Some(who), None) => format!("{who} turned it down"),
+            (None, _) => "Nobody decided in time".into(),
+        },
+        E::TicketCreated => format!("Sent to IT as ticket {}", detail.unwrap_or_default()),
+        E::TicketFailed => "Couldn't be sent to IT; an administrator needs to fix it".into(),
+        E::ItStatus => match detail {
+            Some(status) => format!("IT moved it to \"{status}\""),
+            None => "IT updated it".into(),
+        },
+        E::Resolved => "IT resolved it".into(),
+        E::Closed => "IT closed it".into(),
+        E::Reopened => "IT reopened it".into(),
+        E::Cancelled => format!("{someone} withdrew it"),
+        E::InfoRequested => format!("{someone} asked for more information"),
+        E::InfoProvided => format!("{someone} answered"),
+        E::Comment => format!("{someone} commented"),
+    }
 }
 
 async fn show(
@@ -314,23 +459,9 @@ async fn render_request(
     errors: &[FieldError],
 ) -> Result<Response, WebError> {
     let layout = Layout::load(state, user, "requests").await?;
-    let instance = servcat_db::repositories::instances::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
-
+    let instance = request_ops::load(&state.pool, user, id).await?;
     let is_owner = instance.requester_user_id == user.id;
     let is_staff = user.is_staff();
-    if !is_owner
-        && !is_staff
-        && !servcat_db::repositories::approvals::is_involved_approver(
-            &state.pool,
-            instance.id,
-            user.id,
-        )
-        .await?
-    {
-        return Err(WebError(ApiError::Forbidden));
-    }
 
     let item = catalog::get_by_id(&state.pool, instance.catalog_item_id)
         .await?
@@ -388,9 +519,7 @@ async fn render_request(
         .flatten();
     let approval_trail = trail.iter().map(|e| e.line(&layout.timezone)).collect();
     let mut child_requests = Vec::new();
-    for child in
-        servcat_db::repositories::instances::list_children(&state.pool, instance.id).await?
-    {
+    for child in instances::list_children(&state.pool, instance.id).await? {
         let name = catalog::get_by_id(&state.pool, child.catalog_item_id)
             .await?
             .map(|i| i.name)
@@ -414,8 +543,61 @@ async fn render_request(
         None
     };
 
+    let events = request_events::list_for_instance(&state.pool, instance.id).await?;
+    let mut names: HashMap<Uuid, String> = HashMap::new();
+    let mut timeline = Vec::with_capacity(events.len());
+    let mut question = None;
+    for event in &events {
+        if let Some(id) = event.actor_user_id
+            && !names.contains_key(&id)
+            && let Some(actor) = users::get_by_id(&state.pool, id).await?
+        {
+            names.insert(id, actor.display_name);
+        }
+        let who = event
+            .actor_user_id
+            .and_then(|id| names.get(&id))
+            .map(String::as_str);
+        let entry = || Entry {
+            kind: event.kind.as_str(),
+            title: describe(event, who),
+            body: event.body.clone(),
+            when: layout.format_local(&event.created_at),
+            push_error: event.push_error.clone().filter(|_| is_staff),
+        };
+        if event.kind == RequestEventKind::InfoRequested && instance.info_requested_at.is_some() {
+            question = Some(entry());
+        }
+        timeline.push(entry());
+    }
+
+    let with_it = ticket.as_ref().and_then(|t| {
+        let ticket_id = t.external_ticket_id.clone()?;
+        let updated = events
+            .iter()
+            .map(|e| e.created_at)
+            .chain(t.external_updated_at)
+            .max()
+            .unwrap_or(t.created_at);
+        Some(WithIt {
+            ticket_id,
+            ticket_url: t.external_ticket_url.clone(),
+            status: t.external_status.clone(),
+            updated: ago(&updated),
+        })
+    });
+    let can_withdraw = request_ops::may_withdraw(user, &instance)
+        && (instance.status.is_open() || instance.status == InstanceStatus::Failed)
+        && (with_it.is_none() || request_ops::can_tell_it(state, instance.id).await?);
+    let withdraw_hint = if with_it.is_some() {
+        "IT will be told on the ticket that this isn't needed any more."
+    } else {
+        "It won't be sent to IT, and nobody will be asked to approve it."
+    };
+
     // A queued ticket normally goes out within a second or two; reload to
     // show it. Not for one that's being retried, which could take hours.
+    let can_comment = instance.submitted_at.is_some();
     let refresh = instance.status == InstanceStatus::Submitting
         && ticket.as_ref().is_some_and(|t| t.last_error.is_none());
 
@@ -439,6 +621,13 @@ async fn render_request(
             parent_request,
             ticket,
             ticket_error,
+            with_it,
+            question,
+            timeline,
+            is_owner,
+            can_comment,
+            can_withdraw,
+            withdraw_hint,
         }),
     )
         .into_response();
@@ -515,7 +704,7 @@ async fn submit_answer(
         }
     }
 
-    let instance = servcat_db::repositories::instances::get_by_id(&state.pool, id)
+    let instance = instances::get_by_id(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::NotFound("request not found".into()))?;
     // A stale tab (or a double submit) posting answers for a step this
@@ -637,4 +826,34 @@ async fn download_file(
         intake_files::load_for_viewer(&state.pool, &state.uploads_dir, id, upload_id, &user)
             .await?;
     Ok((intake_files::response_headers(&upload), bytes).into_response())
+}
+
+#[derive(Deserialize)]
+struct CommentForm {
+    comment: String,
+}
+
+async fn comment(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Path(id): Path<Uuid>,
+    Form(form): Form<CommentForm>,
+) -> Result<Response, WebError> {
+    request_ops::comment(&state, &user, id, &form.comment).await?;
+    Ok(Redirect::to(&format!("/requests/{id}#activity")).into_response())
+}
+
+#[derive(Deserialize)]
+struct WithdrawForm {
+    reason: Option<String>,
+}
+
+async fn withdraw(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Path(id): Path<Uuid>,
+    Form(form): Form<WithdrawForm>,
+) -> Result<Response, WebError> {
+    request_ops::withdraw(&state, &user, id, form.reason.as_deref()).await?;
+    Ok(Redirect::to(&format!("/requests/{id}")).into_response())
 }

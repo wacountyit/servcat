@@ -98,6 +98,7 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0020_session_rotation` | (alters `sessions`) | when a refresh token was exchanged, for its short grace period |
 | `0021_sso_only` | (alters `org_settings`, `users`) | requiring single sign-on, emergency accounts, and which account still has its setup password |
 | `0022_audit_chain` | `audit_chain`; (alters `audit_log`) | each entry's number and keyed hash; `audit_chain` is one row naming the latest, locked while adding one |
+| `0023_request_lifecycle` | `request_events`, `notification_opt_outs`; (alters `workflow_instances`, `tickets`) | statuses that follow the ticket, when each was submitted, questions on hold, and each request's timeline |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
@@ -136,7 +137,8 @@ string, to keep indexes small.
      moves the request to `submitting`. `server::dispatch` takes it from
      there (below).
    - `Finished`: marks the instance `completed`/`rejected`/`cancelled` and
-     sets `completed_at`.
+     sets `completed_at`. One whose ticket can be followed becomes
+     `submitted` instead of `completed` (see "Following tickets" below).
 4. An approval decision (`POST /api/approvals/{id}/decide`) or an expired
    approval (the background poller in `approvals::spawn_expiry_poller`)
    re-enters the same `workflow-engine::advance` path with a synthetic
@@ -161,6 +163,26 @@ when a ticket is queued, and polling every 15 seconds for retries).
 - **`dispatch::recover`** runs every 5 minutes for requests a crash left
   between steps: delivered but still `submitting`, or fully approved with
   no ticket queued.
+
+### Following tickets
+
+- **`server::status_sync`** asks each target about its tickets when
+  `tickets.next_status_check_at` comes due, and `tickets::apply_state` moves
+  the request and writes to its timeline in one transaction. A target that
+  doesn't answer ends its pass; the rest of its tickets stay due.
+- **`routes::hooks`** only sets `next_status_check_at` to now for Jira and
+  Freshservice, so a lost, late, repeated or forged webhook can't put a
+  request in the wrong state. If one arrives during a check, that check
+  can't overwrite it. The generic webhook target can't be asked, so its
+  signed report is applied directly, unless it's older than the last one.
+- **`request_events`** is the timeline and two outboxes.
+  `server::request_mail` sends emails for rows with `email_pending`, marking
+  each first, so a hung mail server can't cause repeats.
+  `server::ticket_comments` (part of the dispatch pass) adds rows with
+  `push_status = 'pending'` to the ticket. A comment can't be looked up
+  first, so one that may have got through is tried at most three times.
+- **Withdrawing** locks the ticket and then the request, as dispatch does.
+  It's refused while the ticket is `maybe_delivered`.
 
 ## Authentication architecture
 

@@ -69,6 +69,9 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   automatically purge or retire old data; apply your organization's
   records-retention policy to `workflow_instances` and `audit_log`
   yourselves.
+- Comments on a request are visible to the same people, and are copied to
+  its ticket, where your ticketing system decides who sees them. Set
+  `SEND_COMMENTS_TO_TICKETS=false` to keep them in ServCat.
 - `audit_log` is append-only at the application layer (nothing updates or
   deletes rows in it), readable at `/admin/audit-log` (admin-only). It
   covers admin changes, approval decisions, sign-ins and ticket outcomes
@@ -106,6 +109,12 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   (`crates/server/src/routes/uploads.rs`) rather than a general-purpose
   static file server. They are served with a sandboxing CSP, so script
   inside an uploaded SVG can't run as this site.
+- `POST /api/hooks/{target}` takes requests without a sign-in, and is off
+  until that target's secret is set. Jira's and the generic webhook's must be
+  signed with it (HMAC-SHA256); Freshservice sends it as a bearer token,
+  since it can't sign. A Jira or Freshservice webhook only makes ServCat look
+  the ticket up itself, so a leaked secret can't be used to change a
+  request's status. The generic one can.
 - Calls to ticketing systems and Entra ID have connect and overall timeouts,
   so an unresponsive one delays a ticket or sign-in instead of hanging it.
 

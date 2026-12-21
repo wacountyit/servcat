@@ -20,6 +20,7 @@ use crate::{
     error::ApiError,
     orchestrator::{self, Deps},
     state::AppState,
+    status_sync, ticket_comments,
 };
 
 /// Comfortably longer than the slowest possible attempt (GLPI: a search and
@@ -59,7 +60,7 @@ pub fn spawn(state: AppState, interval: Duration) -> tokio::task::JoinHandle<()>
 }
 
 /// Attempts every ticket that is due, then tells admins about any that have
-/// been given up on.
+/// been given up on and passes on comments to those that got through.
 pub async fn run_once(state: &AppState) -> Result<(), ApiError> {
     loop {
         let due = tickets::list_due(&state.pool, CONCURRENCY).await?;
@@ -91,7 +92,8 @@ pub async fn run_once(state: &AppState) -> Result<(), ApiError> {
             break;
         }
     }
-    notify_failures(state).await
+    notify_failures(state).await?;
+    ticket_comments::run_once(state).await
 }
 
 /// Picks up requests left between two steps by a crash, restart, or
@@ -122,9 +124,13 @@ async fn attempt(state: &AppState, id: Uuid) -> Result<(), ApiError> {
         Ok(sent) => {
             tickets::mark_sent(
                 &state.pool,
-                ticket.id,
+                &ticket,
                 &sent.external_ticket_id,
                 sent.external_ticket_url.as_deref(),
+                ticket
+                    .target_system
+                    .is_some_and(|t| state.connectors.can_check_status(t))
+                    .then_some(status_sync::FIRST_CHECK_SECONDS),
             )
             .await?;
             tracing::info!(ticket_id = %ticket.id, external_id = %sent.external_ticket_id, attempts = ticket.attempts, "ticket delivered");
@@ -256,7 +262,7 @@ pub fn no_connector(target: servcat_model::TargetSystem) -> String {
 }
 
 /// 30 seconds, doubling up to 15 minutes.
-fn retry_delay(attempt: i32, maybe_delivered: bool) -> i64 {
+pub fn retry_delay(attempt: i32, maybe_delivered: bool) -> i64 {
     let delay = (30_i64 << (attempt - 1).clamp(0, 10)).min(MAX_RETRY_DELAY);
     if maybe_delivered {
         delay.max(MIN_AMBIGUOUS_DELAY)

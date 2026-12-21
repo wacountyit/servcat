@@ -8,6 +8,9 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Fixed
 
+- **Docker installs couldn't send tickets.** `docker-compose.yml` never
+  passed the Jira, GLPI, Freshservice or webhook settings from `.env` to the
+  app, nor `SEED_DEMO_DATA`. **Run `docker compose up -d` to pick them up.**
 - A wrong password, a finished password reset and a failed Microsoft sign-in
   each led to a "Failed to deserialize query string" error page instead of
   the sign-in form and its message.
@@ -18,6 +21,14 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Changed
 
+- **Requests follow their tickets.** A request sent to Jira, GLPI or
+  Freshservice is no longer "Completed" on delivery, but "With IT", then
+  whatever IT does with it. API clients: `submitted`, `in_progress_it`,
+  `resolved` and `closed` are new statuses. Existing requests stay
+  `completed`. The Jira, GLPI and Freshservice accounts need permission to
+  read tickets and comment on them.
+- **Requesters now get emails** when a request is received, approved, with
+  IT, and resolved. Each person can turn them off under "Email settings".
 - **Tickets are delivered in the background.** Submitting or approving no
   longer waits on the ticketing system. If it's down, tickets are retried
   for about a day; before any retry that might duplicate a ticket, ServCat
@@ -43,6 +54,17 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- A timeline on every request, with IT's own status and when it last changed.
+  Optional webhooks from Jira and Freshservice make changes show up in
+  seconds, and a webhook receiver can report status (`POST /api/hooks/...`).
+- Withdrawing a request, before or after it reaches IT.
+- Comments between requester, approvers and staff, copied to the ticket.
+- Approvers can ask for more information, which holds the approval until the
+  requester answers.
+- "All Requests" for agents and admins, with search and filters, including
+  requests that have gone quiet. "My requests" shows service names, search
+  and pages; approvals come in pages too.
+- Migration 0023 (reversible, but going back loses comments and timelines).
 - "Require Microsoft sign-in" setting: passwords then only work for accounts
   marked as emergency accounts. Migration 0021 (reversible).
 - Admin pages show a reminder while the account ServCat was installed with

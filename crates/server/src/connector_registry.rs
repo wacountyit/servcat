@@ -13,6 +13,7 @@ use crate::config::ConnectorsConfig;
 /// fails dispatch with a clear configuration error rather than a panic.
 pub struct ConnectorRegistry {
     connectors: HashMap<TargetSystem, Arc<dyn TicketConnector>>,
+    hook_secrets: HashMap<TargetSystem, String>,
 }
 
 impl ConnectorRegistry {
@@ -82,10 +83,41 @@ impl ConnectorRegistry {
             }
         }
 
-        Self { connectors }
+        let hook_secrets = [
+            (TargetSystem::Webhook, &config.webhook_hook_secret),
+            (TargetSystem::Jira, &config.jira_hook_secret),
+            (TargetSystem::Freshservice, &config.freshservice_hook_secret),
+        ]
+        .into_iter()
+        .filter_map(|(target, secret)| Some((target, secret.clone()?)))
+        .collect();
+
+        Self {
+            connectors,
+            hook_secrets,
+        }
     }
 
     pub fn get(&self, target: TargetSystem) -> Option<Arc<dyn TicketConnector>> {
         self.connectors.get(&target).cloned()
+    }
+
+    /// What webhooks from `target` are signed with, if they're accepted.
+    pub fn hook_secret(&self, target: TargetSystem) -> Option<&str> {
+        self.hook_secrets.get(&target).map(String::as_str)
+    }
+
+    /// Whether `target` can be asked how a ticket is getting on.
+    pub fn can_check_status(&self, target: TargetSystem) -> bool {
+        self.connectors
+            .get(&target)
+            .is_some_and(|c| c.reports_status())
+    }
+
+    /// Whether ServCat will hear how a ticket in `target` is getting on,
+    /// by asking or by being told.
+    pub fn follows_status(&self, target: TargetSystem) -> bool {
+        self.can_check_status(target)
+            || (target == TargetSystem::Webhook && self.hook_secrets.contains_key(&target))
     }
 }

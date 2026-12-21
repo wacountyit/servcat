@@ -24,7 +24,7 @@
   <button type="submit" class="secondary">Filter</button>
   {% if filtered %}<a href="/approvals">Clear</a>{% endif %}
 </form>
-<p class="hint">{{ approvals.len() }} of {{ total }} waiting on you.</p>
+<p class="hint">{{ total }} waiting on you{% if filtered %}, {{ matching }} matching{% endif %}.</p>
 
 {% for a in approvals %}
 <section class="card approval-card" aria-labelledby="approval-{{ a.id }}">
@@ -46,19 +46,26 @@
   <p class="field-label" style="margin:10px 0 2px">Earlier approvals</p>
   <ul style="margin-top:0">{% for line in a.prior %}<li>{{ line }}</li>{% endfor %}</ul>
   {% endif %}
+  {% if !a.conversation.is_empty() %}
+  <p class="field-label" style="margin:10px 0 2px">Conversation</p>
+  <ul style="margin-top:0">{% for (title, text) in a.conversation %}<li>{{ title }}: <span class="message">{{ text }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% if a.on_hold %}<p><span class="badge badge-needs_reply">Waiting on requester</span> You can still decide without the answer.</p>{% endif %}
   <form method="post" action="/approvals/{{ a.id }}/decide" class="stacked-form">
     {% if let Some(err) = a.error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
     <label>
-      Comment (required if you reject)
+      Comment (required if you reject or ask for more information)
       <textarea name="comment" rows="2" {% if a.error.is_some() %}aria-invalid="true"{% endif %}></textarea>
     </label>
-    <div style="display:flex; gap:10px;">
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
       <button type="submit" name="decision" value="approve" class="primary">Approve</button>
       <button type="submit" name="decision" value="reject" class="danger">Reject</button>
+      <button type="submit" name="decision" value="request_info" class="secondary">Ask for more information</button>
     </div>
   </form>
   <p class="hint"><a href="/requests/{{ a.instance_id }}">Open the full request</a></p>
 </section>
 {% endfor %}
+{% include "_pager.html" %}
 {% endif %}
 {% endblock %}

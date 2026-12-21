@@ -3,23 +3,43 @@
 {% block content %}
 <h1>My requests</h1>
 
-{% if requests.is_empty() %}
+{% if rows.is_empty() && !filtered %}
 <div class="empty-state">
   <p>You haven't submitted any requests yet.</p>
   <a href="/catalog" class="primary">Browse the catalog</a>
 </div>
 {% else %}
-<table>
-  <thead><tr><th>Submitted</th><th>Status</th><th></th></tr></thead>
+<form method="get" action="/requests" class="audit-filters">
+  <label>Search <input type="search" name="q" value="{{ query.q }}" placeholder="Service or ticket"></label>
+  <label>Status
+    <select name="state">
+      <option value="">Any</option>
+      {% for c in states %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+  {% if filtered %}<a href="/requests">Clear</a>{% endif %}
+</form>
+{% if rows.is_empty() %}
+<p class="empty-state">Nothing matches these filters.</p>
+{% else %}
+<div class="audit-scroll">
+<table class="request-table">
+  <thead><tr><th>Request</th><th>Status</th><th>Ticket</th><th>Submitted</th><th>Last activity</th></tr></thead>
   <tbody>
-    {% for r in requests %}
+    {% for row in rows %}
     <tr>
-      <td>{{ layout.format_local(r.created_at) }}</td>
-      <td><span class="badge badge-{{ r.status.as_str() }}">{{ r.status.label() }}</span></td>
-      <td><a href="/requests/{{ r.id }}">View &rarr;</a></td>
+      <td><a href="/requests/{{ row.request.id }}">{{ row.request.item_name }}</a></td>
+      <td>{% if row.request.needs_reply %}<span class="badge badge-needs_reply">Needs your reply</span>{% else %}<span class="badge badge-{{ row.request.status.as_str() }}">{{ row.request.status.label() }}</span>{% endif %}</td>
+      <td>{% if let Some(id) = row.request.external_ticket_id %}{{ id }}{% endif %}</td>
+      <td>{{ layout.format_local(row.request.submitted_at) }}</td>
+      <td>{{ row.last_activity }}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
+{% include "_pager.html" %}
+{% endif %}
 {% endif %}
 {% endblock %}

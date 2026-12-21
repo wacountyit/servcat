@@ -4,10 +4,12 @@ mod auth;
 mod catalog;
 mod departments;
 mod health;
+mod hooks;
 mod instances;
 mod routing;
 mod settings;
 mod sso;
+mod staff;
 mod uploads;
 mod users;
 mod workflow_definitions;
@@ -42,6 +44,8 @@ fn api_router() -> Router<AppState> {
         .merge(approvals::routes())
         .merge(audit_log::routes())
         .merge(routing::routes())
+        .merge(staff::routes())
+        .merge(hooks::routes())
 }
 
 /// The web UI loads only its own `/static` files and `/uploads` seals. It

@@ -167,8 +167,9 @@ h2 { font-size: 1.15rem; margin: 28px 0 12px; }
   color: var(--text-muted);
 }
 .badge-in_progress { background: var(--warning-bg); color: var(--warning); }
-.badge-awaiting_approval, .badge-submitting, .badge-pending { background: #e6ecff; color: #2f4fb0; }
-.badge-completed { background: var(--success-bg); color: var(--success); }
+.badge-awaiting_approval, .badge-submitting, .badge-submitted, .badge-in_progress_it, .badge-pending { background: #e6ecff; color: #2f4fb0; }
+.badge-needs_reply { background: var(--warning-bg); color: var(--warning); }
+.badge-completed, .badge-resolved, .badge-closed { background: var(--success-bg); color: var(--success); }
 .badge-rejected, .badge-failed { background: var(--danger-bg); color: var(--danger); }
 .badge-cancelled { background: var(--surface-2); color: var(--text-muted); }
 
@@ -477,6 +478,24 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .audit-table td:nth-child(5) { min-width: 16rem; }
 .audit-scroll { overflow-x: auto; }
 
+/* A request: where it stands, and everything that's happened to it. */
+.request-status { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+.question { border-left: 4px solid var(--warning); }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.timeline { list-style: none; margin: 0 0 var(--space-4); padding: 0; border-left: 2px solid var(--border); }
+.timeline li { position: relative; padding: 0 0 var(--space-3) 18px; }
+.timeline li::before { content: ""; position: absolute; left: -6px; top: 7px; width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+.timeline li:last-child::before { background: var(--accent); }
+.timeline p { margin: 0; }
+.timeline .message { margin-top: 4px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.withdraw { margin-top: var(--space-4); }
+.withdraw form { margin-top: var(--space-2); }
+.request-table td { vertical-align: top; }
+.request-table .badge, .request-table td:nth-child(4) { white-space: nowrap; }
+.account a { text-decoration: none; }
+.input-short { width: 6rem; }
+.pager { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+
 /* Admin users list. */
 .user-row-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-2); }
 .user-inactive { opacity: 0.75; }
@@ -505,5 +524,5 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   .wf-step-submit_ticket .wf-step-header { background: #1d3a26; }
   .wf-step-end .wf-step-header { background: #2c3138; }
   .wf-icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-  .badge-awaiting_approval, .badge-submitting, .badge-pending { background: #26355e; color: #a9bdfa; }
+  .badge-awaiting_approval, .badge-submitting, .badge-submitted, .badge-in_progress_it, .badge-pending { background: #26355e; color: #a9bdfa; }
 }

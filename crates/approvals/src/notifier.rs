@@ -153,6 +153,15 @@ pub struct DispatchFailureNotification<'a> {
     pub failures: &'a [String],
 }
 
+/// Something happened to a request that `recipient` is part of.
+pub struct RequestUpdateNotification<'a> {
+    pub recipient: &'a User,
+    pub subject: String,
+    pub body: String,
+    /// The page to link to, from the site root.
+    pub path: String,
+}
+
 /// Renders `dt` in `tz_name`, falling back to UTC if `tz_name` isn't a
 /// recognized IANA name (shouldn't happen -- `org_settings.timezone` is
 /// validated on write -- but a notification must never panic over it).
@@ -189,6 +198,14 @@ pub trait ApprovalNotifier: Send + Sync {
             admin_email = %ctx.admin.email,
             failures = ctx.failures.len(),
             "tickets could not be sent, but no SMTP mailer is configured -- admin not emailed"
+        );
+    }
+
+    async fn notify_request_update(&self, ctx: &RequestUpdateNotification<'_>) {
+        tracing::info!(
+            recipient_email = %ctx.recipient.email,
+            subject = %ctx.subject,
+            "no SMTP mailer is configured -- request update not emailed"
         );
     }
 }
@@ -332,6 +349,24 @@ impl ApprovalNotifier for SmtpNotifier {
             .await
         {
             tracing::error!(error = %err, admin_email = %ctx.admin.email, "failed to send dispatch failure email");
+        }
+    }
+
+    async fn notify_request_update(&self, ctx: &RequestUpdateNotification<'_>) {
+        let mut body = ctx.body.clone();
+        if let Some(base_url) = self.mailer.app_base_url() {
+            body.push_str(&format!(
+                "\nOpen it in ServCat: {}{}\n",
+                base_url.trim_end_matches('/'),
+                ctx.path
+            ));
+        }
+        if let Err(err) = self
+            .mailer
+            .send_plain_text(&ctx.recipient.email, &ctx.subject, body)
+            .await
+        {
+            tracing::error!(error = %err, recipient_email = %ctx.recipient.email, "failed to send request update email");
         }
     }
 }

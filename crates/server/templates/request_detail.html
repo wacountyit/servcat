@@ -2,7 +2,25 @@
 {% block title %}Request - {{ layout.app_name }}{% endblock %}
 {% block content %}
 <h1>{{ catalog_item_name }}</h1>
-<p><span class="badge badge-{{ instance.status.as_str() }}">{{ instance.status.label() }}</span></p>
+<p class="request-status"><span class="badge badge-{{ instance.status.as_str() }}">{{ instance.status.label() }}</span>
+{% if let Some(it) = with_it %}
+  Ticket {% if let Some(url) = it.ticket_url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ it.ticket_id }}</a>{% else %}{{ it.ticket_id }}{% endif %}{% if let Some(status) = it.status %} ({{ status }}){% endif %}, last updated {{ it.updated }}
+{% endif %}
+</p>
+
+{% if let Some(q) = question %}
+<div class="card question" id="question">
+  <h2 style="margin-top:0">{{ q.title }}</h2>
+  {% if let Some(body) = q.body %}<p class="message">{{ body }}</p>{% endif %}
+  <p class="hint">{% if is_owner %}Your request is on hold until you answer.{% else %}The approval is on hold until the requester answers.{% endif %}</p>
+  <form method="post" action="/requests/{{ instance.id }}/comments" class="stacked-form">
+    <label>{% if is_owner %}Your answer{% else %}Add a comment{% endif %}
+      <textarea name="comment" rows="3" maxlength="5000" required></textarea>
+    </label>
+    <div><button type="submit" class="{% if is_owner %}primary{% else %}secondary{% endif %}">{% if is_owner %}Send answer{% else %}Comment{% endif %}</button></div>
+  </form>
+</div>
+{% endif %}
 
 {% if let Some(step) = step %}
 <div class="card">
@@ -113,18 +131,13 @@
 {% endif %}
 
 {% if let Some(ticket) = ticket %}
+{% if with_it.is_none() && ticket.dispatch_status.as_str() != "cancelled" %}
 <div class="card">
   <h2>Ticket</h2>
   {% if ticket.dispatch_status.as_str() == "failed" %}
     <p>This request could not be submitted to the ticketing system automatically.
     Contact IT support to follow up.</p>
     {% if let Some(err) = ticket_error %}<p class="hint">{{ err }}</p>{% endif %}
-  {% else if let Some(url) = ticket.external_ticket_url %}
-    <p><a href="{{ url }}" target="_blank" rel="noopener noreferrer">
-      {% if let Some(ext_id) = ticket.external_ticket_id %}{{ ext_id }}{% else %}View ticket{% endif %}
-    </a></p>
-  {% else if let Some(ext_id) = ticket.external_ticket_id %}
-    <p>Ticket reference: {{ ext_id }}</p>
   {% else if ticket.last_error.is_some() %}
     <p>The ticketing system isn't available right now. Your request is saved and will be sent
     automatically; you don't need to do anything.</p>
@@ -133,6 +146,30 @@
     <p>Submitting to IT&hellip; the ticket link will appear here.</p>
   {% endif %}
 </div>
+{% endif %}
+{% endif %}
+
+{% if !timeline.is_empty() || can_comment %}
+<section id="activity">
+  <h2>Activity</h2>
+  <ol class="timeline">
+    {% for e in timeline %}
+    <li class="timeline-{{ e.kind }}">
+      <p><strong>{{ e.title }}</strong> <span class="hint">{{ e.when }}</span></p>
+      {% if let Some(body) = e.body %}<p class="message">{{ body }}</p>{% endif %}
+      {% if let Some(err) = e.push_error %}<p class="hint">Not on the ticket yet: {{ err }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if can_comment && question.is_none() %}
+  <form method="post" action="/requests/{{ instance.id }}/comments" class="stacked-form">
+    <label>Add a comment
+      <textarea name="comment" rows="3" maxlength="5000" required></textarea>
+    </label>
+    <div><button type="submit" class="secondary">Comment</button></div>
+  </form>
+  {% endif %}
+</section>
 {% endif %}
 
 {% if !answers.is_empty() || self_help_note.is_some() %}
@@ -145,6 +182,19 @@
     {% endfor %}
   </tbody>
 </table>
+{% endif %}
+
+{% if can_withdraw %}
+<details class="withdraw">
+  <summary>Withdraw this request</summary>
+  <form method="post" action="/requests/{{ instance.id }}/withdraw" class="stacked-form">
+    <p class="hint" style="margin:0">{{ withdraw_hint }} This can't be undone.</p>
+    <label>Reason (optional)
+      <textarea name="reason" rows="2" maxlength="5000"></textarea>
+    </label>
+    <div><button type="submit" class="danger">Withdraw</button></div>
+  </form>
+</details>
 {% endif %}
 
 <p class="hint"><a href="/requests">&larr; Back to my requests</a></p>

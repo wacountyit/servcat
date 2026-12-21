@@ -3,7 +3,7 @@ use sqlx::{MySql, QueryBuilder};
 use uuid::Uuid;
 
 use super::audit_chain;
-use crate::{DbError, Pool};
+use crate::{DbError, Pool, escape_like};
 
 const SELECT: &str = "SELECT id, actor_user_id, action, entity_type, entity_id, metadata_json, \
      created_at, seq, hash FROM audit_log";
@@ -37,13 +37,9 @@ fn filtered(select: &str, filter: &AuditFilter) -> QueryBuilder<'static, MySql> 
     if let Some(action) = &filter.action {
         match action.strip_suffix('*') {
             Some(prefix) => {
-                let escaped = prefix
-                    .replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_");
                 query
                     .push(" AND action LIKE ")
-                    .push_bind(format!("{escaped}%"));
+                    .push_bind(format!("{}%", escape_like(prefix)));
             }
             None => {
                 query.push(" AND action = ").push_bind(action.clone());

@@ -30,6 +30,19 @@ pub fn format_local(dt: &DateTime<Utc>, tz_name: &str) -> String {
     }
 }
 
+/// "2 hours ago", for a time in the past.
+pub fn ago(dt: &DateTime<Utc>) -> String {
+    let minutes = (Utc::now() - *dt).num_minutes().max(0);
+    let (count, unit) = match minutes {
+        0 => return "just now".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
 /// When `date` begins in `tz_name` (UTC if that isn't a known timezone).
 /// Where clocks skip midnight itself, the day begins an hour later.
 pub fn start_of_day(date: NaiveDate, tz_name: &str) -> DateTime<Utc> {
@@ -42,4 +55,24 @@ pub fn start_of_day(date: NaiveDate, tz_name: &str) -> DateTime<Utc> {
                 .earliest()
         })
         .map_or_else(|| midnight.and_utc(), |dt| dt.with_timezone(&Utc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_read_naturally() {
+        for (minutes, expected) in [
+            (-5, "just now"),
+            (0, "just now"),
+            (1, "1 minute ago"),
+            (59, "59 minutes ago"),
+            (125, "2 hours ago"),
+            (1440, "1 day ago"),
+            (4000, "2 days ago"),
+        ] {
+            assert_eq!(ago(&(Utc::now() - Duration::minutes(minutes))), expected);
+        }
+    }
 }

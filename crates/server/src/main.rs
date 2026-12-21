@@ -18,11 +18,15 @@ mod intake_files;
 mod integration_tests;
 mod login_limit;
 mod orchestrator;
+mod request_mail;
+mod request_ops;
 mod routes;
 mod routing_admin;
 mod self_help;
 mod sso;
 mod state;
+mod status_sync;
+mod ticket_comments;
 mod ticket_text;
 mod timezone;
 mod uploads;
@@ -130,6 +134,10 @@ async fn main() -> anyhow::Result<()> {
     approval_reminders::spawn(state.clone(), Duration::from_secs(15 * 60));
 
     dispatch::spawn(state.clone(), Duration::from_secs(15));
+
+    status_sync::spawn(state.clone(), Duration::from_secs(15));
+
+    request_mail::spawn(state.clone(), Duration::from_secs(10));
 
     login_limit::spawn_cleanup(state.clone());
 

@@ -50,6 +50,15 @@ fn created(app: &TestApp, path: &str) -> usize {
     app.dispatched().iter().filter(|(p, _)| p == path).count()
 }
 
+/// A webhook's receiver can't be asked how its ticket is getting on.
+fn once_sent(path: &str) -> &'static str {
+    if path == "/hook" {
+        "completed"
+    } else {
+        "submitted"
+    }
+}
+
 const TARGETS: [(TargetSystem, &str); 4] = [
     (TargetSystem::Jira, "/rest/api/3/issue"),
     (TargetSystem::Glpi, "/apirest.php/Ticket"),
@@ -108,7 +117,7 @@ async fn an_outage_delays_every_ticket_but_loses_and_duplicates_none() {
             ticket(&app, *id).await.dispatch_status,
             DispatchStatus::Sent
         );
-        assert_eq!(app.instance_status(*id).await, "completed");
+        assert_eq!(app.instance_status(*id).await, once_sent(path));
         assert_eq!(created(&app, path), 1, "{path}");
     }
     assert!(
@@ -140,7 +149,7 @@ async fn a_ticket_that_got_through_is_found_not_created_again() {
         assert_eq!(t.dispatch_status, DispatchStatus::Sent, "{path}");
         assert!(t.external_ticket_url.is_some());
         assert_eq!(created(&app, path), 1, "{path}");
-        assert_eq!(app.instance_status(id).await, "completed");
+        assert_eq!(app.instance_status(id).await, "submitted");
     }
     app.teardown().await;
 }
@@ -194,7 +203,7 @@ async fn a_crash_mid_send_is_checked_and_retried_after_the_lease() {
 
     app.skip_retry_delay().await;
     app.deliver().await;
-    assert_eq!(app.instance_status(id).await, "completed");
+    assert_eq!(app.instance_status(id).await, "submitted");
     assert_eq!(created(&app, "/rest/api/3/issue"), 1);
     app.teardown().await;
 }
@@ -207,7 +216,7 @@ async fn requests_interrupted_between_steps_are_recovered() {
     // Delivered, but the process died before the request moved on.
     let (delivered, _) = submit(&app, TargetSystem::Webhook, mapping(&[("a", "b")])).await;
     let t = ticket(&app, delivered).await;
-    tickets::mark_sent(app.pool(), t.id, "X-1", None)
+    tickets::mark_sent(app.pool(), &t, "X-1", None, None)
         .await
         .unwrap();
     // Ready for a ticket, but the web request died before queueing it.
@@ -300,7 +309,7 @@ async fn a_target_that_refuses_labels_still_gets_the_ticket() {
     app.set_mock(Mock::RefusesTags);
     let (id, _) = submit(&app, TargetSystem::Jira, mapping(&[("summary", "x")])).await;
     app.deliver().await;
-    assert_eq!(app.instance_status(id).await, "completed");
+    assert_eq!(app.instance_status(id).await, "submitted");
     assert_eq!(created(&app, "/rest/api/3/issue"), 1);
     app.teardown().await;
 }
@@ -365,7 +374,7 @@ async fn a_refused_ticket_is_reported_once_and_can_be_resent() {
         "already re-sent"
     );
     app.deliver().await;
-    assert_eq!(app.instance_status(id).await, "completed");
+    assert_eq!(app.instance_status(id).await, "submitted");
     assert_eq!(app.instance_status(second).await, "failed");
     assert_eq!(created(&app, "/rest/api/3/issue"), 1);
     app.teardown().await;

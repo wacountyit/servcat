@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Email settings - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Email settings</h1>
+{% if saved %}<p class="alert alert-success" role="status">Saved.</p>{% endif %}
+{% if !mail_configured %}<p class="alert alert-warning">Email isn't set up on this server, so nothing is sent for now.</p>{% endif %}
+<form method="post" action="/account/notifications" class="card stacked-form">
+  <fieldset>
+    <legend class="field-label">Email me when</legend>
+    {% for p in preferences %}
+    <label class="choice"><input type="checkbox" name="email" value="{{ p.value }}" {% if p.on %}checked{% endif %}> <span>{{ p.label }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <p class="hint">You'll always be emailed about approvals waiting on you, questions holding up your request, and requests that are turned down.</p>
+  <div><button type="submit" class="primary">Save</button></div>
+</form>
+{% endblock %}

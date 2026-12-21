@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     routing::{get, patch, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::{org_settings, users};
-use servcat_model::{NewUser, Role, UpdateUser, UserProfile};
+use servcat_db::repositories::{notification_prefs, org_settings, users};
+use servcat_model::{NewUser, NotificationKind, Role, UpdateUser, UserProfile};
 use uuid::Uuid;
 
 use crate::{
@@ -18,6 +20,10 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users/me", get(me))
+        .route(
+            "/users/me/notifications",
+            get(notifications).put(set_notifications),
+        )
         .route("/users", get(list_users).post(create_user))
         .route("/users/{id}", patch(update_user))
         .route("/users/{id}/deactivate", post(deactivate_user))
@@ -25,6 +31,33 @@ pub fn routes() -> Router<AppState> {
 
 async fn me(AuthUser(user): AuthUser) -> Json<UserProfile> {
     Json(user.into())
+}
+
+/// Which optional emails you get: `{"submitted": true, ...}`.
+async fn notifications(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<HashMap<NotificationKind, bool>>, ApiError> {
+    let off = notification_prefs::opted_out(&state.pool, user.id).await?;
+    Ok(Json(
+        NotificationKind::ALL
+            .into_iter()
+            .map(|kind| (kind, !off.contains(&kind)))
+            .collect(),
+    ))
+}
+
+/// Any left out stay as they are.
+async fn set_notifications(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(wanted): Json<HashMap<NotificationKind, bool>>,
+) -> Result<Json<HashMap<NotificationKind, bool>>, ApiError> {
+    let mut off = notification_prefs::opted_out(&state.pool, user.id).await?;
+    off.retain(|kind| !wanted.contains_key(kind));
+    off.extend(wanted.iter().filter(|(_, on)| !**on).map(|(kind, _)| *kind));
+    notification_prefs::set_opted_out(&state.pool, user.id, &off).await?;
+    notifications(AuthUser(user), State(state)).await
 }
 
 #[derive(Deserialize)]

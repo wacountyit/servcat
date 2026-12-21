@@ -22,14 +22,17 @@ One Rust binary and a MariaDB database. No separate frontend to build or deploy.
 - A searchable catalog, with a starter set of common IT services included.
 - Self-help steps first for common problems, so easy fixes never become tickets.
 - Forms that only ask what's relevant, with file attachments. They work without JavaScript.
+- Live status from IT's own ticket, comments, and email updates, without calling the help desk.
 
 **For approvers**
 - Approval chains per service: manager, department head, finance, security, or any group.
 - Delegates, reminders, and escalation. Nobody can approve their own request.
+- Ask the requester a question; the approval waits for the answer.
 
 **For IT**
 - Tickets arrive with labelled answers, fulfillment tasks, and the approval trail.
 - If the ticketing system is down, tickets wait and are retried without creating duplicates.
+- One searchable list of every request, including the ones that have gone quiet.
 - A visual workflow builder and self-help deflection reports.
 - A searchable, tamper-evident audit log of changes, approvals and sign-ins, with CSV export.
 - Microsoft Entra ID single sign-on (which you can require), or local accounts.

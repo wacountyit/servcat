@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value as JsonValue;
+use servcat_model::{TicketState, Timestamp};
 
 pub use field_mapping::{TemplateContext, render as render_field_mapping};
 pub use freshservice::FreshserviceConnector;
@@ -122,6 +123,25 @@ async fn read_json(response: reqwest::Response) -> Result<JsonValue, ConnectorEr
     Ok(body)
 }
 
+/// As `read_json`, with "no such ticket" as `None`.
+async fn read_ticket(response: reqwest::Response) -> Result<Option<JsonValue>, ConnectorError> {
+    match read_json(response).await {
+        Err(ConnectorError::RejectedByTarget {
+            status: 404 | 410, ..
+        }) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+/// Freshservice and Jira write a UTC offset differently (`Z`, `+0000`).
+fn parse_time(value: Option<&JsonValue>) -> Option<Timestamp> {
+    let text = value?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(text)
+        .or_else(|_| chrono::DateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .ok()
+        .map(|t| t.to_utc())
+}
+
 /// Whether `err` is the target refusing `field` specifically (HTTP 400
 /// naming it), e.g. a Jira project whose create screen has no labels.
 fn rejects_field(err: &ConnectorError, field: &str) -> bool {
@@ -180,4 +200,27 @@ pub trait TicketConnector: Send + Sync {
         &self,
         reference: &str,
     ) -> Result<Option<DispatchResult>, ConnectorError>;
+
+    /// Whether `fetch_status` can answer.
+    fn reports_status(&self) -> bool {
+        false
+    }
+
+    /// The ticket's current status; `None` if it isn't there any more.
+    async fn fetch_status(&self, _ticket_id: &str) -> Result<Option<TicketState>, ConnectorError> {
+        Err(ConnectorError::Config(
+            "this target can't be asked for a ticket's status".into(),
+        ))
+    }
+
+    fn accepts_comments(&self) -> bool {
+        false
+    }
+
+    /// Adds plain text to the ticket as a comment.
+    async fn add_comment(&self, _ticket_id: &str, _text: &str) -> Result<(), ConnectorError> {
+        Err(ConnectorError::Config(
+            "this target doesn't take comments".into(),
+        ))
+    }
 }

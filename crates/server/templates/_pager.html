@@ -1,0 +1,7 @@
+{% if pager.total_pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  <span>{% if let Some(link) = pager.prev_link %}<a href="{{ link }}">&larr; Previous</a>{% endif %}</span>
+  <span class="hint">Page {{ pager.page }} of {{ pager.total_pages }}</span>
+  <span>{% if let Some(link) = pager.next_link %}<a href="{{ link }}">Next &rarr;</a>{% endif %}</span>
+</nav>
+{% endif %}

@@ -15,8 +15,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use servcat_db::repositories::{
-    approval_chains, approvals as approvals_repo, catalog, departments, instances, users,
-    workflow_definitions,
+    approval_chains, approvals as approvals_repo, catalog, departments, instances, request_events,
+    users, workflow_definitions,
 };
 use servcat_model::{ApprovalDecision, ApprovalStepType, PendingApproval, User};
 use servcat_workflow_engine::labels::labelled_answers;
@@ -25,10 +25,11 @@ use uuid::Uuid;
 use crate::{
     approval_chain,
     error::ApiError,
-    orchestrator,
+    orchestrator, request_ops,
     state::AppState,
     web::{
         layout::Layout,
+        paging::Pager,
         render::{WebError, html},
         session::WebUser,
     },
@@ -54,6 +55,10 @@ struct ApprovalRow {
     summary: Vec<(String, String)>,
     cost_estimate: Option<String>,
     prior: Vec<String>,
+    /// Questions asked and answered so far, "Pat asked ...", and the text.
+    conversation: Vec<(String, String)>,
+    /// On hold: a question hasn't been answered yet.
+    on_hold: bool,
     created_at: chrono::DateTime<chrono::Utc>,
     error: Option<String>,
 }
@@ -70,6 +75,8 @@ struct ApprovalsListTemplate {
     layout: Layout,
     approvals: Vec<ApprovalRow>,
     total: usize,
+    matching: usize,
+    pager: Pager,
     services: Vec<FilterOption>,
     contexts: Vec<FilterOption>,
     filtered: bool,
@@ -79,7 +86,10 @@ struct ApprovalsListTemplate {
 struct ListQuery {
     service: Option<String>,
     context: Option<String>,
+    page: Option<i64>,
 }
+
+const PAGE_SIZE: i64 = 20;
 
 const CONTEXTS: &[(&str, &str)] = &[
     ("manager", "As their manager"),
@@ -147,6 +157,33 @@ async fn render(
         .filter(|r| service_filter.is_none_or(|s| r.catalog_item_id.to_string() == s))
         .filter(|r| context_filter.is_none_or(|c| r.context == c))
         .collect();
+    let mut filters = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in [("service", service_filter), ("context", context_filter)] {
+        if let Some(value) = value {
+            filters.append_pair(key, value);
+        }
+    }
+    let matching = approvals.len();
+    // An error is shown on its own approval, whichever page that's on.
+    let page = match &error_for {
+        Some((id, _)) => approvals
+            .iter()
+            .position(|r| r.id == *id)
+            .map(|at| at as i64 / PAGE_SIZE + 1),
+        None => query.page,
+    };
+    let pager = Pager::new(
+        "/approvals",
+        &filters.finish(),
+        page,
+        matching as i64,
+        PAGE_SIZE,
+    );
+    approvals = approvals
+        .into_iter()
+        .skip(((pager.page - 1) * PAGE_SIZE) as usize)
+        .take(PAGE_SIZE as usize)
+        .collect();
     if let Some((id, message)) = error_for {
         for row in approvals.iter_mut().filter(|r| r.id == id) {
             row.error = Some(message.clone());
@@ -157,6 +194,8 @@ async fn render(
         layout,
         approvals,
         total,
+        matching,
+        pager,
         services,
         contexts,
         filtered: service_filter.is_some() || context_filter.is_some(),
@@ -269,7 +308,22 @@ async fn build_row(
         .map(|e| e.line(timezone))
         .collect();
 
+    let mut conversation = Vec::new();
+    for event in request_events::list_for_instance(&state.pool, instance.id).await? {
+        if !event.kind.is_message() {
+            continue;
+        }
+        let who = match event.actor_user_id {
+            Some(id) => users::get_by_id(&state.pool, id).await?,
+            None => None,
+        };
+        let title = super::requests::describe(&event, who.as_ref().map(|u| &*u.display_name));
+        conversation.push((title, event.body.unwrap_or_default()));
+    }
+
     Ok(Some(ApprovalRow {
+        conversation,
+        on_hold: instance.info_requested_at.is_some(),
         id: approval.id,
         instance_id: instance.id,
         catalog_item_id: instance.catalog_item_id,
@@ -291,6 +345,23 @@ async fn build_row(
     }))
 }
 
+async fn ask(
+    state: &AppState,
+    user: &User,
+    id: Uuid,
+    question: Option<&str>,
+) -> Result<Response, WebError> {
+    match request_ops::request_info(state, user, id, question.unwrap_or("")).await {
+        Ok(_) => Ok(Redirect::to("/approvals").into_response()),
+        Err(ApiError::Unprocessable { .. }) => {
+            let error = "Write what you need to know in the comment box.".to_string();
+            let page = render(state, user, &ListQuery::default(), Some((id, error))).await?;
+            Ok((axum::http::StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 #[derive(Deserialize)]
 struct DecideForm {
     decision: String,
@@ -306,6 +377,7 @@ async fn decide(
     let decision = match form.decision.as_str() {
         "approve" => ApprovalDecision::Approve,
         "reject" => ApprovalDecision::Reject,
+        "request_info" => return ask(&state, &user, id, form.comment.as_deref()).await,
         _ => return Err(WebError(ApiError::BadRequest("invalid decision".into()))),
     };
 

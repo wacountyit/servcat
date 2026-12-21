@@ -26,6 +26,12 @@ pub struct AppConfig {
     pub bootstrap_allow_local_signup: bool,
     pub sso: Option<AzureSsoConfig>,
     pub connectors: ConnectorsConfig,
+    /// How often to ask a ticketing system about a ticket that changed
+    /// recently; quieter ones are asked about less (see `status_sync`).
+    pub ticket_status_poll_seconds: i64,
+    /// Whether what people write on a request is added to its ticket. A
+    /// withdrawal always is.
+    pub send_comments_to_tickets: bool,
     pub smtp: Option<SmtpConfig>,
     /// This deployment's own externally-reachable base URL (e.g.
     /// `https://servcat.example.com`, no trailing slash required), used
@@ -86,6 +92,20 @@ pub struct ConnectorsConfig {
     pub glpi_user_token: Option<String>,
     pub freshservice_base_url: Option<String>,
     pub freshservice_api_key: Option<String>,
+    /// Shared secrets for webhooks coming in (`routes::hooks`), each off
+    /// unless set.
+    pub webhook_hook_secret: Option<String>,
+    pub jira_hook_secret: Option<String>,
+    pub freshservice_hook_secret: Option<String>,
+}
+
+/// Anyone who learns one of these can post to its webhook.
+fn hook_secret(key: &str) -> anyhow::Result<Option<String>> {
+    let secret = env_var(key);
+    if secret.as_ref().is_some_and(|s| s.len() < 16) {
+        anyhow::bail!("{key} must be at least 16 characters");
+    }
+    Ok(secret)
 }
 
 fn env_var(key: &str) -> Option<String> {
@@ -219,6 +239,19 @@ impl AppConfig {
             }
         };
 
+        let ticket_status_poll_seconds = match env_var("TICKET_STATUS_POLL_SECONDS") {
+            None => 300,
+            Some(v) => v
+                .parse()
+                .ok()
+                .filter(|n| (60..=86_400).contains(n))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("TICKET_STATUS_POLL_SECONDS must be between 60 and 86400")
+                })?,
+        };
+        let send_comments_to_tickets = env_var("SEND_COMMENTS_TO_TICKETS")
+            .is_none_or(|v| v.eq_ignore_ascii_case("true") || v == "1");
+
         let app_base_url = env_var("APP_BASE_URL");
         let cookie_secure =
             cookie_secure(env_var("COOKIE_SECURE").as_deref(), app_base_url.as_deref())?;
@@ -243,6 +276,8 @@ impl AppConfig {
             bootstrap_app_name: env_var("APP_NAME"),
             bootstrap_allow_local_signup,
             sso,
+            ticket_status_poll_seconds,
+            send_comments_to_tickets,
             smtp,
             app_base_url,
             cookie_secure,
@@ -260,6 +295,9 @@ impl AppConfig {
                 glpi_user_token: env_var("GLPI_USER_TOKEN"),
                 freshservice_base_url: env_var("FRESHSERVICE_BASE_URL"),
                 freshservice_api_key: env_var("FRESHSERVICE_API_KEY"),
+                webhook_hook_secret: hook_secret("WEBHOOK_HOOK_SECRET")?,
+                jira_hook_secret: hook_secret("JIRA_HOOK_SECRET")?,
+                freshservice_hook_secret: hook_secret("FRESHSERVICE_HOOK_SECRET")?,
             },
         })
     }

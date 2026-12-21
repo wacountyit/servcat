@@ -1,8 +1,11 @@
 use async_trait::async_trait;
 use serde_json::{Value as JsonValue, json};
-use servcat_model::TargetSystem;
+use servcat_model::{TargetSystem, TicketProgress, TicketState};
 
-use crate::{ConnectorError, DispatchResult, TicketConnector, http_client, limits, read_json};
+use crate::{
+    ConnectorError, DispatchResult, TicketConnector, http_client, limits, read_json, read_ticket,
+    ticket_body::html_text,
+};
 
 /// GLPI REST API (`apirest.php`), session-token based. `base_url` is the
 /// GLPI root (e.g. `https://glpi.example.com`), not the `apirest.php` path
@@ -68,12 +71,9 @@ impl GlpiConnector {
     }
 
     fn ticket(&self, id: Option<&JsonValue>) -> Result<DispatchResult, ConnectorError> {
-        // Search results give numbers as strings in some GLPI versions.
-        let id = id
-            .and_then(|id| id.as_u64().or_else(|| id.as_str()?.parse().ok()))
-            .ok_or_else(|| {
-                ConnectorError::UnexpectedResponse("missing ticket id in GLPI response".into())
-            })?;
+        let id = id.and_then(number).ok_or_else(|| {
+            ConnectorError::UnexpectedResponse("missing ticket id in GLPI response".into())
+        })?;
         Ok(DispatchResult {
             external_ticket_id: id.to_string(),
             external_ticket_url: Some(format!("{}/front/ticket.form.php?id={}", self.base_url, id)),
@@ -130,6 +130,71 @@ impl GlpiConnector {
         };
         first.map(|row| self.ticket(row.get(SEARCH_ID))).transpose()
     }
+
+    async fn status(
+        &self,
+        session_token: &str,
+        ticket_id: &str,
+    ) -> Result<Option<TicketState>, ConnectorError> {
+        let response = self
+            .client
+            .get(self.api_url(&format!("Ticket/{ticket_id}")))
+            .header("App-Token", &self.app_token)
+            .header("Session-Token", session_token)
+            .send()
+            .await?;
+        let Some(ticket) = read_ticket(response).await? else {
+            return Ok(None);
+        };
+        if number(&ticket["is_deleted"]) == Some(1) {
+            return Ok(None);
+        }
+        let (progress, name) = match number(&ticket["status"]) {
+            Some(1) => (TicketProgress::Submitted, "New"),
+            Some(2) => (TicketProgress::InProgressIt, "Processing (assigned)"),
+            Some(3) => (TicketProgress::InProgressIt, "Processing (planned)"),
+            Some(4) => (TicketProgress::InProgressIt, "Pending"),
+            Some(5) => (TicketProgress::Resolved, "Solved"),
+            Some(6) => (TicketProgress::Closed, "Closed"),
+            other => {
+                return Err(ConnectorError::UnexpectedResponse(format!(
+                    "unknown ticket status in GLPI response: {other:?}"
+                )));
+            }
+        };
+        Ok(Some(TicketState {
+            progress,
+            name: Some(name.into()),
+            // GLPI's `date_mod` is in its own unstated timezone.
+            updated_at: None,
+        }))
+    }
+
+    async fn follow_up(
+        &self,
+        session_token: &str,
+        ticket_id: &str,
+        text: &str,
+    ) -> Result<(), ConnectorError> {
+        let response = self
+            .client
+            .post(self.api_url("ITILFollowup"))
+            .header("App-Token", &self.app_token)
+            .header("Session-Token", session_token)
+            .json(&json!({ "input": {
+                "itemtype": "Ticket",
+                "items_id": ticket_id,
+                "content": html_text(text),
+            }}))
+            .send()
+            .await?;
+        read_json(response).await.map(drop)
+    }
+}
+
+/// Some GLPI versions give numbers as strings.
+fn number(value: &JsonValue) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
 }
 
 /// GLPI's search-option numbers for a ticket's description and id.
@@ -176,6 +241,28 @@ impl TicketConnector for GlpiConnector {
     ) -> Result<Option<DispatchResult>, ConnectorError> {
         let session_token = self.init_session().await?;
         let result = self.search(&session_token, reference).await;
+        self.kill_session(&session_token).await;
+        result
+    }
+
+    fn reports_status(&self) -> bool {
+        true
+    }
+
+    async fn fetch_status(&self, ticket_id: &str) -> Result<Option<TicketState>, ConnectorError> {
+        let session_token = self.init_session().await?;
+        let result = self.status(&session_token, ticket_id).await;
+        self.kill_session(&session_token).await;
+        result
+    }
+
+    fn accepts_comments(&self) -> bool {
+        true
+    }
+
+    async fn add_comment(&self, ticket_id: &str, text: &str) -> Result<(), ConnectorError> {
+        let session_token = self.init_session().await?;
+        let result = self.follow_up(&session_token, ticket_id, text).await;
         self.kill_session(&session_token).await;
         result
     }

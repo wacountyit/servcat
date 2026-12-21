@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}All requests - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>All requests</h1>
+
+<form method="get" action="/staff/requests" class="audit-filters">
+  <label>Search <input type="search" name="q" value="{{ query.q }}" placeholder="Person, service or ticket"></label>
+  <label>Status
+    <select name="state">
+      <option value="">Any</option>
+      {% for c in states %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Service
+    <select name="item">
+      <option value="">Any</option>
+      {% for c in items %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Department
+    <select name="department">
+      <option value="">Any</option>
+      {% for c in departments %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>From <input type="date" name="from" value="{{ query.from }}"></label>
+  <label>To <input type="date" name="to" value="{{ query.to }}"></label>
+  <label>Quiet for (days) <input type="number" name="stuck" value="{{ query.stuck }}" min="1" max="3650" class="input-short"></label>
+  <button type="submit">Filter</button>
+  {% if filtered %}<a href="/staff/requests">Clear</a>{% endif %}
+</form>
+<p class="hint">{{ total }} {% if total == 1 %}request{% else %}requests{% endif %}{% if filtered %} matching{% endif %}. "Quiet for" finds open requests nothing has happened to for that long.</p>
+
+{% if rows.is_empty() %}
+<p class="empty-state">{% if filtered %}Nothing matches these filters.{% else %}Nobody has submitted a request yet.{% endif %}</p>
+{% else %}
+<div class="audit-scroll">
+<table class="request-table">
+  <thead><tr><th>Request</th><th>Requester</th><th>Status</th><th>Ticket</th><th>Submitted</th><th>Last activity</th></tr></thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><a href="/requests/{{ row.request.id }}">{{ row.request.item_name }}</a></td>
+      <td>{{ row.request.requester_name }}{% if let Some(d) = row.request.department_name %}<br><span class="hint">{{ d }}</span>{% endif %}</td>
+      <td>{% if row.request.needs_reply %}<span class="badge badge-needs_reply">Waiting on requester</span>{% else %}<span class="badge badge-{{ row.request.status.as_str() }}">{{ row.request.status.label() }}</span>{% endif %}</td>
+      <td>{% if let Some(id) = row.request.external_ticket_id %}{% if let Some(url) = row.request.external_ticket_url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ id }}</a>{% else %}{{ id }}{% endif %}{% if let Some(s) = row.request.external_status %}<br><span class="hint">{{ s }}</span>{% endif %}{% endif %}</td>
+      <td>{{ layout.format_local(row.request.submitted_at) }}</td>
+      <td>{{ row.last_activity }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% include "_pager.html" %}
+{% endif %}
+{% endblock %}

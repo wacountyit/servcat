@@ -23,6 +23,7 @@ via a session cookie instead, and isn't listed here.
 | GET | `/api/auth/sso/callback` | none | Entra ID's redirect target; provisions/links the user |
 | POST | `/api/auth/sso/token` | none | exchanges a one-time handoff code for a token pair |
 | GET | `/api/users/me` | user | current user's profile |
+| GET/PUT | `/api/users/me/notifications` | user | which optional emails you get: `submitted`, `approved`, `ticket_created`, `resolved`, `comment`, each `true` or `false` |
 | GET | `/api/users` | admin | list users |
 | POST | `/api/users` | admin | create a user (local or pre-provisioned for SSO) |
 | PATCH | `/api/users/{id}` | admin | update a user; `roles` replaces their role set (legacy single `role` still accepted); `break_glass` marks an emergency account |
@@ -47,12 +48,16 @@ via a session cookie instead, and isn't listed here.
 | POST | `/api/workflow-definitions/{id}/publish` | admin | publish a definition |
 | POST | `/api/workflow-definitions/{id}/unpublish` | admin | unpublish a definition |
 | GET/POST | `/api/instances` | user | list your instances, or start a new one (`self_help` attestation required for a gated troubleshooting item, else 422) |
-| GET | `/api/instances/{id}` | user | fetch one instance (requester/approver/agent/admin only); `status` is `submitting` while its ticket is queued or being retried, then `completed`, or `failed` |
+| GET | `/api/instances/{id}` | user | fetch one instance (requester/approver/agent/admin only); `status` is `submitting` while its ticket is queued or being retried, then follows the ticket: `submitted`, `in_progress_it`, `resolved`, `closed` (or `completed` if it can't be followed), or `failed` |
 | POST | `/api/instances/{id}/answers` | user | `{field_key, value}` for a question step or `{values: {...}}` for a group step; 422 with `field_errors` on validation failure |
 | POST | `/api/instances/{id}/uploads/{field_key}` | user | attach a file (raw body, optional `X-Filename`) to a `file` field on the current step; submit the returned `upload_id` as its answer |
+| POST | `/api/instances/{id}/withdraw` | user | withdraw your request, or any as an admin (`{"reason": ...}`, optional); 409 if it has ended, may be on its way to IT, or IT can't be told |
+| GET | `/api/instances/{id}/timeline` | user | what has happened to it, oldest first, comments included |
+| POST | `/api/instances/{id}/comments` | user | add `{"comment": ...}`; from the requester, this also answers an approver's question |
 | GET | `/api/instances/{id}/files/{upload_id}` | user | download an attachment (requester/agent/admin only) |
 | GET | `/api/approvals` | user | approvals you may decide now (yours, plus a head's while you're their active delegate) |
 | POST | `/api/approvals/{id}/decide` | user | approve or reject (`comment` required to reject; never your own request) |
+| POST | `/api/approvals/{id}/request-info` | user | ask the requester `{"comment": ...}` and hold the approval until they answer |
 | GET/PUT | `/api/catalog/{id}/approval-steps` | user/admin | a service's approval chain, e.g. `{"steps": ["manager", "department_head", "finance"]}` |
 | PATCH | `/api/departments/{id}/head` | admin | set head, delegate, `delegation_active` |
 | GET | `/api/departments/{id}/members` | admin | users in the department |
@@ -60,9 +65,42 @@ via a session cookie instead, and isn't listed here.
 | PUT | `/api/admin/routing-settings` | admin | fallback group, support contact, head escalation, reminder days, delegate escalation |
 | GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
 | PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
+| GET | `/api/staff/requests` | agent, admin | every submitted request, newest first (`?page=`, `?page_size=`; filters `q`, `state` (`open`, `finished`, `needs_reply` or a status), `item`, `department`, `from`, `to`, `stuck` (days)) |
+| POST | `/api/hooks/{target}` | signature | webhooks from `jira`, `freshservice` or `webhook`; 404 unless its secret is set |
 | GET | `/api/audit-log` | admin | paginated audit trail, newest first (`?page=`, `?page_size=`; filters `actor` (user id or `system`), `action` (exact, or `approval.*`), `entity_type`, `entity_id`, `from`, `to` as `YYYY-MM-DD`) |
 | GET | `/api/audit-log/check` | admin | check for tampering: `problem_count`, `problems`, and the `latest` entry's `seq` and `hash` |
 
 Answering the last question, or approving the last step, returns as soon as
 the ticket is queued: the instance comes back as `submitting`, not
 `completed`. Poll `GET /api/instances/{id}` to see it delivered.
+
+## Reporting a ticket's status
+
+If you use the generic webhook target, your receiver can tell ServCat how a
+ticket is getting on. Set `WEBHOOK_HOOK_SECRET`, then `POST` to
+`/api/hooks/webhook`:
+
+```json
+{
+  "reference": "servcat-3f0e...",
+  "status": "in_progress",
+  "status_name": "Waiting for parts",
+  "updated_at": "2026-12-21T15:04:05Z"
+}
+```
+
+- `reference` is the `Idempotency-Key` header the ticket arrived with. Or
+  send `ticket_id`, the `id` you answered with.
+- `status` is `submitted`, `in_progress`, `resolved` or `closed`.
+  `status_name` (optional) is what people see beside it.
+- `updated_at` is when it changed. A report no newer than the last one for
+  that ticket is ignored.
+- Sign the exact bytes of the body with HMAC-SHA256 and send
+  `X-Hub-Signature: sha256=<hex>`:
+
+```bash
+printf %s "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_HOOK_SECRET" -r | cut -d' ' -f1
+```
+
+The answer is `{"known_ticket": true}`, or `false` if ServCat sent no such
+ticket.

@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use serde_json::{Value as JsonValue, json};
-use servcat_model::TargetSystem;
+use servcat_model::{TargetSystem, TicketProgress, TicketState};
 
 use crate::{
-    ConnectorError, DispatchResult, TicketConnector, http_client, read_json, rejects_field,
-    with_tag,
+    ConnectorError, DispatchResult, TicketConnector, http_client, parse_time, read_json,
+    read_ticket, rejects_field, ticket_body::adf_document, with_tag,
 };
 
 /// Jira Cloud/Server REST API (`/rest/api/3/issue`, API-token basic auth).
@@ -105,5 +105,66 @@ impl TicketConnector for JiraConnector {
                 )
             })?;
         issues.first().map(|issue| self.issue(issue)).transpose()
+    }
+
+    fn reports_status(&self) -> bool {
+        true
+    }
+
+    /// Every project names its own statuses, but each belongs to one of
+    /// Jira's three categories.
+    async fn fetch_status(&self, ticket_id: &str) -> Result<Option<TicketState>, ConnectorError> {
+        let response = self
+            .client
+            .get(format!("{}/rest/api/3/issue/{ticket_id}", self.base_url))
+            .basic_auth(&self.email, Some(&self.api_token))
+            .query(&[("fields", "status,updated")])
+            .send()
+            .await?;
+        let Some(issue) = read_ticket(response).await? else {
+            return Ok(None);
+        };
+        let status = &issue["fields"]["status"];
+        let name = status["name"].as_str().map(str::to_string);
+        let progress = match status["statusCategory"]["key"].as_str() {
+            Some("done")
+                if name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("closed")) =>
+            {
+                TicketProgress::Closed
+            }
+            Some("done") => TicketProgress::Resolved,
+            Some("indeterminate") => TicketProgress::InProgressIt,
+            Some("new" | "undefined") => TicketProgress::Submitted,
+            _ => {
+                return Err(ConnectorError::UnexpectedResponse(
+                    "missing status category in Jira response".into(),
+                ));
+            }
+        };
+        Ok(Some(TicketState {
+            progress,
+            name,
+            updated_at: parse_time(issue.pointer("/fields/updated")),
+        }))
+    }
+
+    fn accepts_comments(&self) -> bool {
+        true
+    }
+
+    async fn add_comment(&self, ticket_id: &str, text: &str) -> Result<(), ConnectorError> {
+        let response = self
+            .client
+            .post(format!(
+                "{}/rest/api/3/issue/{ticket_id}/comment",
+                self.base_url
+            ))
+            .basic_auth(&self.email, Some(&self.api_token))
+            .json(&json!({ "body": adf_document(text) }))
+            .send()
+            .await?;
+        read_json(response).await.map(drop)
     }
 }

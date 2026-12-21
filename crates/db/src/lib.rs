@@ -21,3 +21,10 @@ pub async fn connect_and_migrate(database_url: &str) -> Result<Pool, DbError> {
 
     Ok(pool)
 }
+
+/// `text` with LIKE's wildcards made literal.
+fn escape_like(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}

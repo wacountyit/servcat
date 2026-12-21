@@ -6,6 +6,7 @@
 mod layout;
 mod markdown;
 mod pages;
+mod paging;
 mod render;
 mod session;
 
@@ -31,6 +32,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(pages::catalog::routes())
         .merge(pages::requests::routes())
         .merge(pages::approvals::routes())
+        .merge(pages::staff::routes())
+        .merge(pages::account::routes())
         .merge(pages::admin::routes())
         .layer(middleware::from_fn_with_state(
             state,

@@ -46,7 +46,7 @@ pub fn to_plain_text(sections: &[TicketSection]) -> String {
         .join("\n\n")
 }
 
-fn escape_html(s: &str) -> String {
+pub(crate) fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -73,6 +73,20 @@ fn adf_text_paragraph(text: &str) -> JsonValue {
     } else {
         json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] })
     }
+}
+
+/// Plain text as an Atlassian Document, a paragraph per line.
+pub(crate) fn adf_document(text: &str) -> JsonValue {
+    json!({
+        "type": "doc",
+        "version": 1,
+        "content": text.lines().map(adf_text_paragraph).collect::<Vec<_>>(),
+    })
+}
+
+/// Plain text as HTML, keeping its line breaks.
+pub(crate) fn html_text(text: &str) -> String {
+    escape_html(text).replace('\n', "<br>")
 }
 
 fn adf_nodes(sections: &[TicketSection]) -> Vec<JsonValue> {
