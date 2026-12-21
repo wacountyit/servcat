@@ -193,31 +193,53 @@ pub async fn create_session(
     Ok(raw_token)
 }
 
-/// Validates a raw refresh token against `sessions`, then revokes it --
-/// refresh tokens are single-use; the caller must issue a fresh one via
-/// `create_session` alongside a new access token (rotation limits the blast
-/// radius of a leaked refresh token to a single use).
+/// How long an exchanged refresh token still works. A browser loading two
+/// pages at once sends the same token with both, and only learns of the new
+/// one when a response arrives, so this outlasts the 30 second request
+/// timeout.
+const ROTATION_GRACE_SECONDS: i64 = 60;
+
+/// Exchanges a raw refresh token: returns whose it is, and starts its
+/// `ROTATION_GRACE_SECONDS` if this is its first use. The caller must issue a
+/// fresh one via `create_session` alongside a new access token (rotation
+/// limits how long a leaked refresh token is any use).
 pub async fn redeem_refresh_token(pool: &Pool, raw_token: &str) -> Result<Uuid, ApiError> {
     let token_hash = sha256_hex(raw_token);
 
-    let row: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id, user_id FROM sessions \
-         WHERE refresh_token_hash = ? AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP",
+    // Reusing it doesn't extend the grace period.
+    sqlx::query(
+        "UPDATE sessions SET rotated_at = CURRENT_TIMESTAMP \
+         WHERE refresh_token_hash = ? AND rotated_at IS NULL",
     )
     .bind(&token_hash)
-    .fetch_optional(pool)
+    .execute(pool)
     .await
     .map_err(servcat_db::DbError::from)?;
 
-    let (session_id, user_id) = row.ok_or(ApiError::Unauthorized)?;
+    sqlx::query_scalar(
+        "SELECT user_id FROM sessions \
+         WHERE refresh_token_hash = ? AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP \
+           AND rotated_at > CURRENT_TIMESTAMP - INTERVAL ? SECOND",
+    )
+    .bind(&token_hash)
+    .bind(ROTATION_GRACE_SECONDS)
+    .fetch_optional(pool)
+    .await
+    .map_err(servcat_db::DbError::from)?
+    .ok_or(ApiError::Unauthorized)
+}
 
-    sqlx::query("UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?")
-        .bind(session_id)
-        .execute(pool)
-        .await
-        .map_err(servcat_db::DbError::from)?;
-
-    Ok(user_id)
+/// Signs out: the token stops working immediately, grace period or not.
+pub async fn revoke_refresh_token(pool: &Pool, raw_token: &str) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP \
+         WHERE refresh_token_hash = ? AND revoked_at IS NULL",
+    )
+    .bind(sha256_hex(raw_token))
+    .execute(pool)
+    .await
+    .map_err(servcat_db::DbError::from)?;
+    Ok(())
 }
 
 pub async fn revoke_all_sessions(pool: &Pool, user_id: Uuid) -> Result<(), ApiError> {

@@ -15,7 +15,7 @@ via a session cookie instead, and isn't listed here.
 | GET | `/uploads/{*path}` | none | serves uploaded org/department seals (never `intake/` attachments) |
 | POST | `/api/auth/login` | none | local email/password login; `429` with `Retry-After` after too many failures |
 | POST | `/api/auth/register` | none | local self-registration, 403 unless `allow_local_signup` |
-| POST | `/api/auth/refresh` | none | rotate a refresh token for a new access/refresh pair |
+| POST | `/api/auth/refresh` | none | rotate a refresh token for a new access/refresh pair (the old one works for another 60 seconds) |
 | POST | `/api/auth/logout` | none | revoke a refresh token |
 | POST | `/api/auth/password-reset/request` | none | email a reset link if `email` has a local-password account; 404 if no `Mailer` is configured |
 | POST | `/api/auth/password-reset/confirm` | none | redeem a reset token for a new password, revoking existing sessions |

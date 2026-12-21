@@ -33,9 +33,11 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 - Local passwords are hashed with Argon2id (`crates/server/src/auth.rs`);
   plaintext never reaches the `db` crate.
 - Access tokens are short-lived JWTs (`JWT_ACCESS_TOKEN_TTL_SECONDS`,
-  default 900s). Refresh tokens are opaque, single-use (rotated on every
-  use), and stored only as a SHA-256 hash in `sessions`, so a leaked
-  database dump alone does not hand out working refresh tokens.
+  default 900s). Refresh tokens are opaque, rotated on every use, and
+  stored only as a SHA-256 hash in `sessions`, so a leaked database dump
+  alone does not hand out working refresh tokens. An exchanged token keeps
+  working for 60 seconds, so that pages loading at the same time don't sign
+  each other out; signing out or revoking ends it immediately.
 - Every request re-checks `is_active` against the database, so
   deactivating a user (or a manual logout revoking a refresh token) takes
   effect immediately rather than waiting out a token's TTL.

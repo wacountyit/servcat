@@ -155,3 +155,104 @@ async fn uploaded_svg_is_served_sandboxed() {
 
     app.teardown().await;
 }
+
+/// Loads a page as a browser whose access token has expired.
+async fn page_with_refresh_token(app: &TestApp, token: &str) -> Response {
+    app.send_raw(
+        Request::builder()
+            .uri("/requests")
+            .header(header::COOKIE, format!("sc_at=expired; sc_rt={token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+}
+
+async fn refresh_token(app: &TestApp, user: &servcat_model::User) -> String {
+    crate::auth::issue_token_pair(&app.state, user)
+        .await
+        .unwrap()
+        .1
+}
+
+#[tokio::test]
+async fn pages_loaded_at_once_all_survive_the_session_refresh() {
+    let Some(app) = TestApp::setup().await else {
+        return;
+    };
+    let app = std::sync::Arc::new(app);
+    let (user, _) = app.user(Role::Requester).await;
+    let token = refresh_token(&app, &user).await;
+
+    let mut pages = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let (app, token) = (app.clone(), token.clone());
+        pages.spawn(async move { page_with_refresh_token(&app, &token).await });
+    }
+    let mut responses = pages.join_all().await;
+    // And one that starts after the others have finished.
+    responses.push(page_with_refresh_token(&app, &token).await);
+    for res in &responses {
+        assert_eq!(res.status(), StatusCode::OK);
+        // Whichever response the browser hears last, its cookie works.
+        let new = cookies(res)
+            .into_iter()
+            .find_map(|c| c.strip_prefix("sc_rt="))
+            .and_then(|c| c.split(';').next())
+            .unwrap();
+        assert_ne!(new, token);
+        assert_eq!(
+            page_with_refresh_token(&app, new).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    // Shortly afterwards the old token is dead, and trying it revives nothing.
+    sqlx::query("UPDATE sessions SET rotated_at = rotated_at - INTERVAL 61 SECOND")
+        .execute(app.pool())
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let res = page_with_refresh_token(&app, &token).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(res.headers()[header::LOCATION], "/login?next=/requests");
+    }
+    std::sync::Arc::into_inner(app).unwrap().teardown().await;
+}
+
+#[tokio::test]
+async fn signing_out_ends_a_just_refreshed_token_too() {
+    let Some(app) = TestApp::setup().await else {
+        return;
+    };
+    let (user, _) = app.user(Role::Requester).await;
+
+    // Used moments ago, so within its grace period; and never used.
+    for used in [true, false] {
+        let token = refresh_token(&app, &user).await;
+        if used {
+            let res = page_with_refresh_token(&app, &token).await;
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+        let logout = Request::builder()
+            .method(Method::POST)
+            .uri("/logout")
+            .header(header::COOKIE, format!("sc_rt={token}"))
+            .body(Body::empty())
+            .unwrap();
+        app.send_raw(logout).await;
+        let res = page_with_refresh_token(&app, &token).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER, "used: {used}");
+    }
+
+    // The same goes for being signed out everywhere (password reset,
+    // deactivation).
+    let token = refresh_token(&app, &user).await;
+    page_with_refresh_token(&app, &token).await;
+    crate::auth::revoke_all_sessions(app.pool(), user.id)
+        .await
+        .unwrap();
+    let res = page_with_refresh_token(&app, &token).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    app.teardown().await;
+}

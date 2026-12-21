@@ -185,7 +185,7 @@ async fn sso_complete(
 
 async fn logout(State(state): State<AppState>, jar: CookieJar) -> Response {
     if let Some(cookie) = jar.get(session::REFRESH_COOKIE) {
-        let _ = auth::redeem_refresh_token(&state.pool, cookie.value()).await;
+        let _ = auth::revoke_refresh_token(&state.pool, cookie.value()).await;
     }
     let mut res = Redirect::to("/login").into_response();
     session::clear_session_cookies(&state, &mut res);

@@ -95,6 +95,7 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0017_ticket_outbox` | (alters `tickets`, `workflow_instances`) | the `submitting` status, and each ticket's attempts, next attempt, and whether one may have got through |
 | `0018_audit_search` | (alters `audit_log`) | sub-second timestamps, and an index for filtering by action |
 | `0019_login_limits` | `login_limits` | recent failed sign-in counts, under hashed keys |
+| `0020_session_rotation` | (alters `sessions`) | when a refresh token was exchanged, for its short grace period |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
@@ -162,8 +163,9 @@ when a ticket is queued, and polling every 15 seconds for retries).
 ## Authentication architecture
 
 Both paths end at the same place: `auth::issue_token_pair`, which mints a
-short-lived JWT access token and an opaque, single-use refresh token
-(stored only as a SHA-256 hash in `sessions`).
+short-lived JWT access token and an opaque refresh token, rotated on
+use with a 60 second grace period (stored only as a SHA-256 hash in
+`sessions`).
 
 ```
 Local:  POST /api/auth/login  ---------------------------> token pair
@@ -263,7 +265,7 @@ row, so a client can't claim another request's file.
 - **Bearer JWTs, not cookies.** The API is consumed by both a browser SPA
   and a Tauri desktop app (a different origin/custom scheme), where a
   cookie-based session doesn't travel cleanly. A refresh token is opaque
-  and single-use specifically so a leaked value is only good once and a
+  and replaced on use specifically so a leaked value soon stops working and a
   logout/deactivation can revoke it immediately, unlike a stateless JWT
   that's only bounded by its (short) TTL.
 - **`org_settings` is a real table, not env vars**, even though `APP_NAME`

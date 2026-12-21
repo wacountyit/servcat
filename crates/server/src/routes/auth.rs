@@ -145,7 +145,7 @@ async fn logout(
     // Best-effort: an already-expired/invalid token still "succeeds" from
     // the client's point of view, since the end state (not logged in with
     // that token) is the same either way.
-    let _ = auth::redeem_refresh_token(&state.pool, &req.refresh_token).await;
+    let _ = auth::revoke_refresh_token(&state.pool, &req.refresh_token).await;
     Ok(())
 }
 

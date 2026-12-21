@@ -114,8 +114,10 @@ API; there is no frontend in this repo yet to click through.
       admin, `POST /auth/register` succeeds with a new email, and fails
       with 409 on a duplicate email.
 - [ ] `POST /auth/register` rejects a password under 12 characters.
-- [ ] `POST /auth/refresh` with a used-up (already-redeemed) refresh token
-      fails; refresh tokens are single-use.
+- [ ] `POST /auth/refresh` with a refresh token that was already exchanged
+      over a minute ago fails.
+- [ ] Stay signed in past the access token's lifetime (15 minutes), then
+      restore several ServCat tabs at once: none lands on the login page.
 - [ ] `POST /auth/logout` followed by another `POST /auth/refresh` with
       the same token fails.
 - [ ] Deactivate a user (`POST /users/{id}/deactivate`) while they hold a

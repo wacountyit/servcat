@@ -6,6 +6,13 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening several pages at once after 15 idle minutes could send some of
+  them to the login page. A refresh token now keeps working for 60 seconds
+  after it's exchanged; signing out, resetting the password or deactivating
+  the account still ends it immediately. Migration 0020 (reversible).
+
 ### Changed
 
 - **Tickets are delivered in the background.** Submitting or approving no
