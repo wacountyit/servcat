@@ -38,6 +38,10 @@ approving their own request, child requests from a new-hire form),
 multi-role permissions on every admin API route and page, role-change
 guards, and users/roles surviving migrations 0014-0016 up, down, and up.
 
+They also cover ticket dispatch (`dispatch.rs`): an outage losing and
+duplicating nothing on any connector, a ticket created despite an error, a
+crash mid-send, interrupted requests, and fixing and re-sending failures.
+
 They cover: the self-help gate (no attestation, a missing item, a stale
 version, an edited checklist, and an unknown bypass all get 422; a complete
 attestation or a valid bypass gets 200; urgent/request items are never
@@ -89,7 +93,7 @@ API; there is no frontend in this repo yet to click through.
 - [ ] From a second machine on the same network, confirm the app is
       reachable on the host's real IP and port (not just `localhost`); if
       not, check the host firewall (see the port-forwarding note in
-      README.md/ARCHITECTURE.md).
+      ARCHITECTURE.md).
 
 ### Local authentication
 
@@ -192,9 +196,20 @@ API; there is no frontend in this repo yet to click through.
       definition to test this quickly) gets picked up by the background
       poller within its polling interval and the instance reflects that
       without any manual intervention.
-- [ ] A workflow whose `target_system` has no configured connector fails
-      dispatch with a logged error and a `failed` ticket/instance status,
-      not a crash.
+- [ ] A workflow whose `target_system` has no configured connector gives a
+      `failed` ticket and request, listed at `/admin/dispatch`; the person
+      who submitted or approved it sees no error.
+
+### Ticket dispatch (against your real ticketing system)
+
+- [ ] Point the connector's URL somewhere unreachable and submit a request:
+      it stays "Submitting to IT" and appears under Waiting on
+      `/admin/dispatch`. Restore the URL and restart: it is delivered once.
+- [ ] The created ticket carries its `servcat-...` reference (Jira label,
+      Freshservice tag, end of the GLPI description), and searching the
+      ticketing system for it finds the ticket.
+- [ ] Break a field mapping, submit, then fix and re-send it from
+      `/admin/dispatch`. With SMTP on, admins got one email about it.
 
 ### Workflow graph builder (`/admin/workflows`)
 

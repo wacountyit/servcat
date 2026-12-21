@@ -6,6 +6,33 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ## [Unreleased]
 
+### Changed
+
+- **Tickets are delivered in the background.** Submitting or approving no
+  longer waits on the ticketing system. If it's down, tickets are retried
+  for about a day; before any retry that might duplicate a ticket, ServCat
+  searches for the one it may already have created. API clients: the last
+  answer or approval now returns `submitting`, not `completed`.
+- Tickets carry a `servcat-<id>` reference (Jira label, Freshservice tag,
+  last line of a GLPI description, webhook `Idempotency-Key` header). The
+  Jira account needs permission to search the project, and the GLPI user to
+  search tickets.
+- A ticket that can't be prepared (broken mapping, no connector) no longer
+  shows an error to whoever clicked; it goes to the Dispatch page.
+- README split up: features are in FEATURES.md, the API in docs/API.md.
+
+### Added
+
+- `/admin/dispatch`: failed and waiting tickets, why they failed, and
+  re-sending them, optionally with a corrected target or field mapping
+  that can be saved to the workflow. Re-sends and corrections are audited.
+- Admins are emailed when tickets are given up on.
+- Requests cut off by a crash or restart between approval and ticket are
+  picked back up automatically.
+- Migration 0017 (reversible). Tickets an older version left stuck as
+  `pending` become `failed` and are listed for review; they are not re-sent
+  automatically.
+
 ### Security
 
 - Ticket connectors and the Entra ID client now have connect and request

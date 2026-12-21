@@ -101,7 +101,7 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   static file server. They are served with a sandboxing CSP, so script
   inside an uploaded SVG can't run as this site.
 - Calls to ticketing systems and Entra ID have connect and overall timeouts,
-  so an unresponsive one fails the request instead of hanging it.
+  so an unresponsive one delays a ticket or sign-in instead of hanging it.
 
 **Known gaps (not yet built)**
 
@@ -115,8 +115,6 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   actually reaching anyone -- a missed or bounced email doesn't block an
   approver from acting via the in-app `/approvals` inbox, but there's also
   no delivery/bounce tracking to audit approver awareness against.
-- Ticket dispatch has no automatic retry on failure; a failed dispatch
-  needs manual follow-up today (see `tickets_repo::list_pending_dispatch`).
 - `audit_log` only records user create/update/deactivate today; catalog/
   workflow authoring changes and approval decisions aren't recorded, so
   `/admin/audit-log` can't yet answer "who approved/rejected this" or
@@ -178,6 +176,5 @@ Work through this before exposing a deployment beyond your own machine:
 - [ ] Put `scripts/backup-db.sh` on a schedule (cron/systemd timer) and
       actually run `scripts/restore-db.sh` against a test database at
       least once before you need it for real.
-- [ ] Review "What's stubbed / left for follow-up" in
-      [README.md](README.md) (notifications, approver fan-out, ticket
-      retry) before depending on any of it operationally.
+- [ ] Review "Known limitations" in [FEATURES.md](FEATURES.md) before
+      depending on any of it operationally.

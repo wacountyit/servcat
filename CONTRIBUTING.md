@@ -86,7 +86,7 @@ problem.
   work"), and whether the change touches a migration, an env var, or the
   Docker/install tooling (call these out explicitly; they're the things
   most likely to break someone else's existing deployment).
-- Update `.env.example`, `README.md`, `ARCHITECTURE.md`, or `SECURITY.md`
+- Update `.env.example`, `README.md`, `FEATURES.md`, `docs/API.md`, `ARCHITECTURE.md`, or `SECURITY.md`
   alongside the code when a change adds/removes an env var, a route, or a
   security-relevant behavior. Docs that drift from the code are worse than
   no docs.

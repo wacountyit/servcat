@@ -15,7 +15,7 @@ checklist see [SECURITY.md](SECURITY.md).
   it's filed, without a code change or redeploy: workflows and field
   mappings are data (JSON in the database), not code.
 - Keep side effects (database writes, approver notification, ticket
-  dispatch) in one place (`server::orchestrator`) so the actual decision
+  queueing) in one place (`server::orchestrator`) so the actual decision
   logic (`workflow-engine`) stays a pure, trivially-testable function of
   "current state + an answer" to "next state."
 
@@ -59,17 +59,17 @@ crates/
   labelled ticket text into each target's body field in its own format.
 - **`approvals`**: resolves an `ApproverResolution` (`Static`,
   `ManagerOfRequester`, `RoleInDepartment`) to a concrete user id, creates
-  the `PendingApproval` row, fires a (currently log-only) notification, and
+  the `PendingApproval` row, notifies the approver (by email when SMTP is set up), and
   polls for expired approvals on a timer (`spawn_expiry_poller`).
 - **`server`**: the Axum application. `routes/` holds the JSON API, one
   module per resource, nested under `/api` in `routes::build_router`;
   `auth.rs` and `sso.rs` (top-level, not under `routes/`) hold the actual
   token/session/SSO logic that both `routes/*` and `web/*` handlers call
   into; `orchestrator.rs` is the one place that wires the workflow engine's
-  pure `Outcome` to real database writes, approver resolution, and connector
-  dispatch. `web/` is the server-rendered web UI (Askama templates under
+  pure `Outcome` to real database writes, approver resolution, and queued
+  tickets; `dispatch.rs` is the background worker that delivers them. `web/` is the server-rendered web UI (Askama templates under
   `templates/`) mounted at the site root alongside `/api` -- see
-  "Frontend" in README.md for the page list and `web/session.rs` for how it
+  "The web UI" in FEATURES.md for the page list and `web/session.rs` for how it
   turns the JSON API's bearer-JWT auth into a browser session cookie.
 
 ## Data model
@@ -89,10 +89,10 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0011_service_kind` | (alters `service_catalog_items`) | `kind` (`request`/`troubleshooting`/`urgent`) and `seed_revision` |
 | `0012_self_help_checklists` | `service_checklist`, `service_checklist_item`, `service_checklist_bypass`, `checklist_event`, `checklist_draft`; (alters `workflow_instances`) | the self-help gate, its event log, saved progress, and `self_help_json` (the accepted attestation snapshot) |
 | `0013_intake_uploads` | `intake_uploads` | requester-attached files for `file` fields |
-
 | `0014_multi_role_users` | `roles`, `user_roles`; (drops `users.role`) | many-to-many roles; each user keeps their old role (the down migration keeps the most privileged one) |
 | `0015_department_heads_and_routing` | `approver_groups`, `approver_group_members`; (alters `departments`, `org_settings`) | department head/delegate, approver groups, fallback/escalation/reminder settings |
 | `0016_approval_chains` | `service_approval_steps`, `instance_approval_steps`; (alters `pending_approvals`, `workflow_instances`) | per-service approval chains, each request's snapshot, `superseded` approvals, child requests |
+| `0017_ticket_outbox` | (alters `tickets`, `workflow_instances`) | the `submitting` status, and each ticket's attempts, next attempt, and whether one may have got through |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
@@ -127,8 +127,9 @@ string, to keep indexes small.
      templates against the collected answers, appends the labelled
      answers / fulfillment tasks / self-help attestation
      (`server::ticket_text`, `connectors::ticket_body`) to the target's
-     body field, and dispatches to the matching `TicketConnector`,
-     writing the result to `tickets`.
+     body field, and writes it to `tickets` in the same transaction that
+     moves the request to `submitting`. `server::dispatch` takes it from
+     there (below).
    - `Finished`: marks the instance `completed`/`rejected`/`cancelled` and
      sets `completed_at`.
 4. An approval decision (`POST /api/approvals/{id}/decide`) or an expired
@@ -136,6 +137,25 @@ string, to keep indexes small.
    re-enters the same `workflow-engine::advance` path with a synthetic
    answer, so approval handling and question-answering share one code path
    rather than being a special case.
+
+### Ticket delivery
+
+`tickets` is an outbox, drained by the worker in `server::dispatch` (woken
+when a ticket is queued, and polling every 15 seconds for retries).
+
+- **Claiming** counts the attempt, sets `maybe_delivered`, and pushes
+  `next_attempt_at` out as a 3-minute lease, in one conditional `UPDATE`.
+  Two workers can't take the same ticket, and a crash mid-send just makes
+  it due again.
+- **Before re-sending** a `maybe_delivered` ticket, the worker asks
+  `TicketConnector::find_existing` for its `servcat-<ticket id>` reference.
+  If that check can't be answered, it doesn't send.
+- **On success** the request resumes past its `SubmitTicket` step. On a
+  permanent refusal, or after about a day, ticket and request become
+  `failed` and admins are emailed once per pass.
+- **`dispatch::recover`** runs every 5 minutes for requests a crash left
+  between steps: delivered but still `submitting`, or fully approved with
+  no ticket queued.
 
 ## Authentication architecture
 
