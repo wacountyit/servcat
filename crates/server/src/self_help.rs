@@ -230,28 +230,6 @@ pub async fn record_view(
     Ok(())
 }
 
-/// A change of `kind` turns the self-help gate on or off for everyone, so
-/// it's audited the same way checklist edits are.
-pub async fn record_kind_change(
-    pool: &Pool,
-    actor: Uuid,
-    before: &ServiceCatalogItem,
-    after: &ServiceCatalogItem,
-) -> Result<(), ApiError> {
-    audit::record(
-        pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor),
-            action: "catalog.kind.update".into(),
-            entity_type: "service_catalog_item".into(),
-            entity_id: Some(after.id.to_string()),
-            metadata_json: Some(serde_json::json!({ "from": before.kind, "to": after.kind })),
-        },
-    )
-    .await?;
-    Ok(())
-}
-
 pub async fn record_checklist_change(
     pool: &Pool,
     actor: Uuid,

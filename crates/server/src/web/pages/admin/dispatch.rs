@@ -12,13 +12,13 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::{audit, instances, tickets, workflow_definitions};
-use servcat_model::{
-    DispatchStatus, FieldMapping, NewAuditLogEntry, TargetSystem, Ticket, WorkflowDefinition,
-};
+use servcat_db::repositories::{instances, tickets, workflow_definitions};
+use servcat_model::{DispatchStatus, FieldMapping, TargetSystem, Ticket, WorkflowDefinition};
 use uuid::Uuid;
 
 use crate::{
+    admin_ops,
+    audit_trail::{self, Entity},
     dispatch,
     error::ApiError,
     state::AppState,
@@ -246,18 +246,15 @@ async fn resend(
         && let (Some(target), Some(mapping)) = (definition.target_system, &definition.field_mapping)
     {
         workflow_definitions::set_ticket_mapping(&state.pool, saved.id, target, mapping).await?;
-        audit::record(
+        let name = admin_ops::workflow_name(&saved);
+        let entity = Entity::new("workflow_definition", saved.id, &name);
+        audit_trail::record_change(
             &state.pool,
-            &NewAuditLogEntry {
-                actor_user_id: Some(user.id),
-                action: "workflow_definition.ticket_mapping.update".into(),
-                entity_type: "workflow_definition".into(),
-                entity_id: Some(saved.id.to_string()),
-                metadata_json: Some(serde_json::json!({
-                    "before": { "target_system": saved.target_system, "field_mapping": saved.field_mapping },
-                    "after": { "target_system": target, "field_mapping": mapping },
-                })),
-            },
+            user.id,
+            "workflow_definition.ticket_mapping.update",
+            entity,
+            &saved,
+            &definition,
         )
         .await?;
     }

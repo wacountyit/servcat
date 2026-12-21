@@ -2,7 +2,7 @@
 //! e.g. `"America/Chicago"`) -- used only to *render* timestamps in the web
 //! UI; every stored timestamp remains UTC regardless of this setting.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
 /// Every IANA timezone name `chrono-tz` knows about, for the admin settings
@@ -28,4 +28,18 @@ pub fn format_local(dt: &DateTime<Utc>, tz_name: &str) -> String {
             .to_string(),
         Err(_) => dt.format("%Y-%m-%d %H:%M UTC").to_string(),
     }
+}
+
+/// When `date` begins in `tz_name` (UTC if that isn't a known timezone).
+/// Where clocks skip midnight itself, the day begins an hour later.
+pub fn start_of_day(date: NaiveDate, tz_name: &str) -> DateTime<Utc> {
+    let midnight = date.and_time(NaiveTime::MIN);
+    let tz = tz_name.parse::<Tz>().unwrap_or(Tz::UTC);
+    tz.from_local_datetime(&midnight)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(midnight + Duration::hours(1)))
+                .earliest()
+        })
+        .map_or_else(|| midnight.and_utc(), |dt| dt.with_timezone(&Utc))
 }

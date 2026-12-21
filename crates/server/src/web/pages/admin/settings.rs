@@ -10,6 +10,7 @@ use servcat_db::repositories::org_settings;
 use servcat_model::UpdateOrgSettings;
 
 use crate::{
+    admin_ops,
     state::AppState,
     web::{
         layout::Layout,
@@ -105,8 +106,9 @@ async fn update(
         }));
     }
 
-    org_settings::update(
+    admin_ops::update_settings(
         &state.pool,
+        &user,
         &UpdateOrgSettings {
             app_name: Some(form.app_name),
             allow_local_signup: Some(form.allow_local_signup),

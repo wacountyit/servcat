@@ -5,21 +5,52 @@
 {% include "admin/_subnav.html" %}
 
 <p class="hint">
-  Append-only trail of admin and account-management actions, newest first.
-  Approval decisions and catalog/workflow changes aren't recorded here yet --
-  only user create/update/deactivate today.
+  Who changed what, who approved what, who signed in, and which tickets went
+  out, newest first. Entries can't be edited or deleted here.
+</p>
+
+<form method="get" action="/admin/audit-log" class="audit-filters">
+  <label>Who
+    <select name="actor">
+      <option value="">Anyone</option>
+      {% for c in actors %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Action
+    <select name="action">
+      <option value="">Any</option>
+      {% for c in actions %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Changed
+    <select name="entity_type">
+      <option value="">Anything</option>
+      {% for c in entity_types %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>From <input type="date" name="from" value="{{ query.from }}"></label>
+  <label>To <input type="date" name="to" value="{{ query.to }}"></label>
+  <label>ID <input type="text" name="entity_id" value="{{ query.entity_id }}" size="12"></label>
+  <button type="submit">Filter</button>
+  {% if filtered %}<a href="/admin/audit-log">Clear</a>{% endif %}
+</form>
+
+<p class="hint">
+  {{ total }} {% if total == 1 %}entry{% else %}entries{% endif %}{% if filtered %} matching{% endif %}.
+  <a href="{{ export_link }}">Download as CSV</a>
 </p>
 
 {% if rows.is_empty() %}
-<p class="empty-state">Nothing recorded yet.</p>
+<p class="empty-state">{% if filtered %}Nothing matches these filters.{% else %}Nothing recorded yet.{% endif %}</p>
 {% else %}
-<table>
+<div class="audit-scroll">
+<table class="audit-table">
   <thead>
     <tr>
       <th>When</th>
-      <th>Actor</th>
+      <th>Who</th>
       <th>Action</th>
-      <th>Entity</th>
+      <th>Changed</th>
       <th>Details</th>
     </tr>
   </thead>
@@ -30,22 +61,23 @@
       <td>{{ row.actor_label }}</td>
       <td><code>{{ row.action }}</code></td>
       <td>
-        {{ row.entity_type }}
-        {% if let Some(entity_id) = row.entity_id %}<span class="hint">{{ entity_id }}</span>{% endif %}
+        {% if let Some(link) = row.entity_link %}<a href="{{ link }}" title="Everything recorded about this">{{ row.entity_name }}</a>{% else %}{{ row.entity_name }}{% endif %}
+        <span class="hint">{{ row.entity_type }}</span>
       </td>
-      <td>{% if let Some(metadata) = row.metadata %}<code>{{ metadata }}</code>{% endif %}</td>
+      <td>{% for d in row.details %}<div><span class="hint">{{ d.label }}:</span> {{ d.value }}</div>{% endfor %}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
 
 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px;">
   <div>
-    {% if has_prev %}<a href="/admin/audit-log?page={{ prev_page }}">&larr; Newer</a>{% endif %}
+    {% if let Some(link) = prev_link %}<a href="{{ link }}">&larr; Newer</a>{% endif %}
   </div>
   <span class="hint">Page {{ page }} of {{ total_pages }}</span>
   <div>
-    {% if has_next %}<a href="/admin/audit-log?page={{ next_page }}">Older &rarr;</a>{% endif %}
+    {% if let Some(link) = next_link %}<a href="{{ link }}">Older &rarr;</a>{% endif %}
   </div>
 </div>
 {% endif %}

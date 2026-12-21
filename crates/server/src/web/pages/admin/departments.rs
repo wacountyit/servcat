@@ -13,6 +13,7 @@ use servcat_model::{
 use uuid::Uuid;
 
 use crate::{
+    admin_ops,
     error::ApiError,
     state::AppState,
     user_admin,
@@ -146,8 +147,9 @@ async fn create(
         .parent_department_id
         .filter(|s| !s.is_empty())
         .and_then(|s| Uuid::parse_str(&s).ok());
-    departments::create(
+    admin_ops::create_department(
         &state.pool,
+        &user,
         &NewDepartment {
             name: form.name,
             parent_department_id,
@@ -182,16 +184,16 @@ async fn update(
         )
         .await;
     }
-    departments::update(
+    admin_ops::update_department(
         &state.pool,
+        &user,
         id,
         &UpdateDepartment {
             name: Some(form.name),
             parent_department_id,
         },
     )
-    .await?
-    .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
+    .await?;
     Ok(Redirect::to("/admin/departments").into_response())
 }
 
@@ -228,6 +230,6 @@ async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    departments::delete(&state.pool, id).await?;
+    admin_ops::delete_department(&state.pool, &user, id).await?;
     Ok(Redirect::to("/admin/departments").into_response())
 }

@@ -4,14 +4,18 @@
 //! who still heads a department), deactivation (never the last admin), and
 //! an audit entry for every change.
 
+use serde_json::json;
 use servcat_db::{
     Pool,
-    repositories::{audit, departments, users},
+    repositories::{departments, users},
 };
-use servcat_model::{NewAuditLogEntry, Role, RoleSet, User};
+use servcat_model::{Role, RoleSet, User};
 use uuid::Uuid;
 
-use crate::error::ApiError;
+use crate::{
+    audit_trail::{self, Entity},
+    error::ApiError,
+};
 
 /// Replaces `target_id`'s roles with `roles`. Returns the updated user.
 pub async fn set_roles(
@@ -49,15 +53,12 @@ pub async fn set_roles(
         .map(|r| ("user.role.grant", r))
         .chain(revoked.iter().map(|r| ("user.role.revoke", r)))
     {
-        audit::record(
+        audit_trail::record(
             pool,
-            &NewAuditLogEntry {
-                actor_user_id: Some(actor.id),
-                action: action.into(),
-                entity_type: "user".into(),
-                entity_id: Some(target.id.to_string()),
-                metadata_json: Some(serde_json::json!({ "role": role })),
-            },
+            Some(actor.id),
+            action,
+            Entity::new("user", target.id, &target.display_name),
+            json!({ "role": role }),
         )
         .await?;
     }
@@ -94,6 +95,52 @@ pub async fn ensure_can_deactivate(
         ensure_not_last_admin(pool, &target).await?;
     }
     Ok(())
+}
+
+/// Deactivates an account and signs it out everywhere.
+pub async fn deactivate(pool: &Pool, actor: &User, target_id: Uuid) -> Result<(), ApiError> {
+    ensure_can_deactivate(pool, actor, target_id).await?;
+    let target = users::get_by_id(pool, target_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
+    users::deactivate(pool, target.id).await?;
+    crate::auth::revoke_all_sessions(pool, target.id).await?;
+    audit_trail::record(
+        pool,
+        Some(actor.id),
+        "user.deactivate",
+        Entity::new("user", target.id, &target.display_name),
+        json!({ "email": target.email }),
+    )
+    .await
+}
+
+pub async fn record_created(pool: &Pool, actor: &User, created: &User) -> Result<(), ApiError> {
+    audit_trail::record(
+        pool,
+        Some(actor.id),
+        "user.create",
+        Entity::new("user", created.id, &created.display_name),
+        json!({
+            "email": created.email,
+            "roles": created.roles,
+            "department_id": created.department_id,
+            "manager_user_id": created.manager_user_id,
+        }),
+    )
+    .await
+}
+
+/// Role changes have their own entries (see `set_roles`), so take `before`
+/// after making them.
+pub async fn record_updated(
+    pool: &Pool,
+    actor: &User,
+    before: &User,
+    after: &User,
+) -> Result<(), ApiError> {
+    let entity = Entity::new("user", after.id, &after.display_name);
+    audit_trail::record_change(pool, actor.id, "user.update", entity, before, after).await
 }
 
 /// Parses a submitted list of role ids.
@@ -162,19 +209,12 @@ pub async fn assign_department_head(
     )
     .await?
     .ok_or(ApiError::Internal)?;
-    audit::record(
+    crate::admin_ops::department_changed(
         pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor.id),
-            action: "department.head.assign".into(),
-            entity_type: "department".into(),
-            entity_id: Some(department.id.to_string()),
-            metadata_json: Some(serde_json::json!({
-                "head_user_id": assignment.head_user_id,
-                "delegate_user_id": assignment.delegate_user_id,
-                "delegation_active": assignment.delegation_active,
-            })),
-        },
+        actor,
+        "department.head.assign",
+        &department,
+        &updated,
     )
     .await?;
     Ok(updated)

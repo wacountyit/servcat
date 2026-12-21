@@ -14,7 +14,12 @@ use servcat_model::{Role, User, UserProfile};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    audit_trail::{self, Entity},
+    client_info::ClientInfo,
+    error::ApiError,
+    state::AppState,
+};
 
 /// Response shape for every route that hands out a fresh session: local
 /// login/refresh (`routes/auth.rs`) and the SSO handoff-code exchange
@@ -41,19 +46,46 @@ pub async fn authenticate_local(
     pool: &Pool,
     email: &str,
     password: &str,
+    client: &ClientInfo,
 ) -> Result<User, ApiError> {
-    let user = users::get_by_email(pool, email)
+    let user = users::get_by_email(pool, email).await?;
+    let failure = match &user {
+        None => Some("unknown_email"),
+        Some(user) if !user.is_active => Some("deactivated"),
+        Some(user) => match &user.password_hash {
+            None => Some("no_local_password"),
+            Some(hash) if !verify_password(password, hash)? => Some("wrong_password"),
+            Some(_) => None,
+        },
+    };
+    match (user, failure) {
+        (Some(user), None) => {
+            audit_trail::record_login(pool, &user, "password", client).await?;
+            Ok(user)
+        }
+        (user, reason) => {
+            let reason = reason.unwrap_or("unknown_email");
+            audit_trail::record_failed_login(pool, user.as_ref(), email, reason, client).await?;
+            Err(ApiError::Unauthorized)
+        }
+    }
+}
+
+/// Finishes an SSO sign-in once its one-time handoff code has been redeemed.
+pub async fn authenticate_sso(
+    pool: &Pool,
+    user_id: Uuid,
+    client: &ClientInfo,
+) -> Result<User, ApiError> {
+    let user = users::get_by_id(pool, user_id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
     if !user.is_active {
+        audit_trail::record_failed_login(pool, Some(&user), &user.email, "deactivated", client)
+            .await?;
         return Err(ApiError::Unauthorized);
     }
-    let Some(password_hash) = &user.password_hash else {
-        return Err(ApiError::Unauthorized);
-    };
-    if !verify_password(password, password_hash)? {
-        return Err(ApiError::Unauthorized);
-    }
+    audit_trail::record_login(pool, &user, "sso", client).await?;
     Ok(user)
 }
 
@@ -231,6 +263,7 @@ pub async fn send_password_reset_email(
     pool: &Pool,
     mailer: &servcat_approvals::Mailer,
     email: &str,
+    client: &ClientInfo,
 ) -> Result<(), ApiError> {
     let Some(user) = users::get_by_email(pool, email).await? else {
         return Ok(());
@@ -240,6 +273,14 @@ pub async fn send_password_reset_email(
     }
 
     let token = create_password_reset_token(pool, user.id).await?;
+    audit_trail::record(
+        pool,
+        None,
+        "auth.password_reset.request",
+        Entity::new("user", user.id, &user.display_name),
+        serde_json::json!({ "client": client }),
+    )
+    .await?;
     let link = format!(
         "{}/reset-password?token={token}",
         mailer
@@ -270,7 +311,7 @@ pub async fn send_password_reset_email(
 /// `BadRequest` rather than `Unauthorized` -- this is a public,
 /// unauthenticated endpoint, so an invalid link is a bad-input problem, not
 /// a missing-credential one.
-pub async fn redeem_password_reset_token(pool: &Pool, raw_token: &str) -> Result<Uuid, ApiError> {
+async fn redeem_password_reset_token(pool: &Pool, raw_token: &str) -> Result<Uuid, ApiError> {
     let token_hash = sha256_hex(raw_token);
 
     let row: Option<(Uuid, Uuid)> = sqlx::query_as(
@@ -293,6 +334,32 @@ pub async fn redeem_password_reset_token(pool: &Pool, raw_token: &str) -> Result
         .map_err(servcat_db::DbError::from)?;
 
     Ok(user_id)
+}
+
+/// Sets a new password from an emailed reset link, and signs out anyone
+/// using the old, possibly compromised one. `BadRequest` means the link is
+/// no good.
+pub async fn reset_password(
+    pool: &Pool,
+    raw_token: &str,
+    new_password: &str,
+    client: &ClientInfo,
+) -> Result<(), ApiError> {
+    let user_id = redeem_password_reset_token(pool, raw_token).await?;
+    let password_hash = hash_password(new_password)?;
+    users::set_password_hash(pool, user_id, &password_hash).await?;
+    revoke_all_sessions(pool, user_id).await?;
+    let user = users::get_by_id(pool, user_id)
+        .await?
+        .ok_or(ApiError::Internal)?;
+    audit_trail::record(
+        pool,
+        Some(user.id),
+        "auth.password_reset",
+        Entity::new("user", user.id, &user.display_name),
+        serde_json::json!({ "client": client }),
+    )
+    .await
 }
 
 /// Authenticated-user extractor: validates the bearer JWT's signature and

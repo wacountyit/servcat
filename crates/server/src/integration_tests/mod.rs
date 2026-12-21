@@ -3,7 +3,7 @@
 //! points at a server this test run may create and drop databases on, e.g.
 //!
 //! ```text
-//! docker run -d --name servcat-test-db -e MARIADB_ROOT_PASSWORD=testroot \
+//! docker run -d --name servcat-test-db --tmpfs /var/lib/mysql -e MARIADB_ROOT_PASSWORD=testroot \
 //!     -p 127.0.0.1:33307:3306 mariadb:11
 //! TEST_DATABASE_URL=mysql://root:testroot@127.0.0.1:33307 cargo test -p servcat-server
 //! ```
@@ -14,6 +14,7 @@
 //! that records every payload dispatched to it.
 
 mod approval_chains;
+mod audit;
 mod dispatch;
 mod harness;
 mod roles;

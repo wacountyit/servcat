@@ -11,6 +11,8 @@ use servcat_db::repositories::org_settings;
 
 use crate::{
     auth,
+    client_info::ClientInfo,
+    error::ApiError,
     state::AppState,
     web::{
         render::{WebError, html},
@@ -112,9 +114,13 @@ struct LoginForm {
     next: Option<String>,
 }
 
-async fn submit_login(State(state): State<AppState>, Form(form): Form<LoginForm>) -> Response {
+async fn submit_login(
+    State(state): State<AppState>,
+    client: ClientInfo,
+    Form(form): Form<LoginForm>,
+) -> Response {
     let next = safe_next(form.next);
-    match auth::authenticate_local(&state.pool, &form.email, &form.password).await {
+    match auth::authenticate_local(&state.pool, &form.email, &form.password, &client).await {
         Ok(user) => match auth::issue_token_pair(&state, &user).await {
             Ok((access_token, refresh_token)) => {
                 let mut res = Redirect::to(&next).into_response();
@@ -139,6 +145,7 @@ struct SsoCompleteQuery {
 /// `SSO_FRONTEND_REDIRECT_URL` should point at for a browser-based deployment.
 async fn sso_complete(
     State(state): State<AppState>,
+    client: ClientInfo,
     Query(query): Query<SsoCompleteQuery>,
 ) -> Response {
     let next = safe_next(query.next);
@@ -148,9 +155,8 @@ async fn sso_complete(
     let Ok(user_id) = sso.redeem_handoff_code(&query.code) else {
         return Redirect::to("/login?error=1").into_response();
     };
-    let user = match servcat_db::repositories::users::get_by_id(&state.pool, user_id).await {
-        Ok(Some(user)) if user.is_active => user,
-        _ => return Redirect::to("/login?error=1").into_response(),
+    let Ok(user) = auth::authenticate_sso(&state.pool, user_id, &client).await else {
+        return Redirect::to("/login?error=1").into_response();
     };
     match auth::issue_token_pair(&state, &user).await {
         Ok((access_token, refresh_token)) => {
@@ -203,12 +209,13 @@ struct ForgotPasswordForm {
 
 async fn submit_forgot_password(
     State(state): State<AppState>,
+    client: ClientInfo,
     Form(form): Form<ForgotPasswordForm>,
 ) -> Result<Response, WebError> {
     let Some(mailer) = state.mailer.as_deref() else {
         return Ok(Redirect::to("/login").into_response());
     };
-    auth::send_password_reset_email(&state.pool, mailer, &form.email).await?;
+    auth::send_password_reset_email(&state.pool, mailer, &form.email, &client).await?;
 
     let settings = org_settings::get(&state.pool).await?;
     Ok(html(ForgotPasswordTemplate {
@@ -260,6 +267,7 @@ struct ResetPasswordForm {
 
 async fn submit_reset_password(
     State(state): State<AppState>,
+    client: ClientInfo,
     Form(form): Form<ResetPasswordForm>,
 ) -> Result<Response, WebError> {
     let settings = org_settings::get(&state.pool).await?;
@@ -274,9 +282,9 @@ async fn submit_reset_password(
         }));
     }
 
-    let user_id = match auth::redeem_password_reset_token(&state.pool, &form.token).await {
-        Ok(user_id) => user_id,
-        Err(_) => {
+    match auth::reset_password(&state.pool, &form.token, &form.new_password, &client).await {
+        Ok(()) => {}
+        Err(ApiError::BadRequest(_)) => {
             return Ok(html(ResetPasswordTemplate {
                 app_name: settings.app_name,
                 logo_url: settings.logo_url,
@@ -285,14 +293,8 @@ async fn submit_reset_password(
                 error: None,
             }));
         }
-    };
-
-    let password_hash = auth::hash_password(&form.new_password)?;
-    servcat_db::repositories::users::set_password_hash(&state.pool, user_id, &password_hash)
-        .await?;
-    // Same reasoning as deactivating a user: a password reset should also
-    // sign out anyone still using the old (possibly compromised) password.
-    auth::revoke_all_sessions(&state.pool, user_id).await?;
+        Err(err) => return Err(err.into()),
+    }
 
     Ok(Redirect::to("/login?reset=1").into_response())
 }

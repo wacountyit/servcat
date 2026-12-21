@@ -462,6 +462,18 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .approval-card details summary { cursor: pointer; color: var(--accent); margin: var(--space-2) 0; }
 .approval-trail { margin: 0 0 var(--space-3); padding-left: 1.4rem; display: flex; flex-direction: column; gap: var(--space-1); }
 
+/* Audit log. */
+.audit-filters { display: flex; flex-flow: row wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+.audit-filters label { font-size: 0.85rem; }
+.audit-filters select { max-width: 16rem; }
+.audit-table td { vertical-align: top; overflow-wrap: anywhere; }
+.audit-table td:first-child { white-space: nowrap; }
+.audit-table td:nth-child(2) { min-width: 8rem; overflow-wrap: break-word; }
+.audit-table td:nth-child(3) { min-width: 12rem; font-size: 0.85rem; }
+.audit-table td:nth-child(4) { min-width: 9rem; }
+.audit-table td:nth-child(5) { min-width: 16rem; }
+.audit-scroll { overflow-x: auto; }
+
 /* Admin users list. */
 .user-row-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-2); }
 .user-inactive { opacity: 0.75; }

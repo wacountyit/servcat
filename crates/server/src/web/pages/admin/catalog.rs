@@ -14,6 +14,7 @@ use servcat_model::{
 use uuid::Uuid;
 
 use crate::{
+    admin_ops,
     error::ApiError,
     state::AppState,
     web::{
@@ -163,8 +164,9 @@ async fn create(
     };
 
     let details = details_from_form(&form);
-    catalog::create(
+    admin_ops::create_item(
         &state.pool,
+        &user,
         &NewServiceCatalogItem {
             slug: None,
             name: form.name,
@@ -180,7 +182,6 @@ async fn create(
             sort_order: 0,
             workflow_definition_id,
         },
-        user.id,
     )
     .await?;
     Ok(Redirect::to("/admin/catalog").into_response())
@@ -224,8 +225,9 @@ async fn toggle(
     Form(form): Form<ToggleForm>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    catalog::update(
+    admin_ops::update_item(
         &state.pool,
+        &user,
         id,
         &UpdateServiceCatalogItem {
             name: None,
@@ -242,8 +244,7 @@ async fn toggle(
             is_active: Some(form.is_active),
         },
     )
-    .await?
-    .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
+    .await?;
     Ok(Redirect::to("/admin/catalog").into_response())
 }
 
@@ -307,10 +308,6 @@ async fn edit(
         Ok(kind) => kind,
         Err(err) => return edit_form_error(&state, &user, id, &form, &err).await,
     };
-    let before = catalog::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
-
     // Every field below is a full resubmission of the edit form (not a
     // partial patch), so it's always `Some(...)` -- including on an empty
     // string, which is a deliberate "clear this field" rather than "leave
@@ -320,8 +317,9 @@ async fn edit(
     // inputs blank here means "no change", not "remove the target" --
     // the same known limitation `UpdateUser` already has for
     // department_id/manager_user_id).
-    let updated = catalog::update(
+    admin_ops::update_item(
         &state.pool,
+        &user,
         id,
         &UpdateServiceCatalogItem {
             name: Some(form.name.clone()),
@@ -339,14 +337,6 @@ async fn edit(
         },
     )
     .await?;
-    let Some(updated) = updated else {
-        return Err(WebError(ApiError::NotFound(
-            "catalog item not found".into(),
-        )));
-    };
-    if updated.kind != before.kind {
-        crate::self_help::record_kind_change(&state.pool, user.id, &before, &updated).await?;
-    }
     Ok(Redirect::to("/admin/catalog").into_response())
 }
 
@@ -387,7 +377,7 @@ async fn load_starter(
     WebUser(user): WebUser,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let summary = crate::catalog_seed::run(&state.pool, user.id).await?;
+    let summary = admin_ops::load_starter_catalog(&state.pool, &user).await?;
     Ok(Redirect::to(&format!(
         "/admin/catalog?seed_added={}&seed_upgraded={}&seed_skipped={}",
         summary.added, summary.upgraded, summary.skipped

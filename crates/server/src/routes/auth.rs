@@ -4,7 +4,9 @@ use servcat_db::repositories::{org_settings, users};
 use servcat_model::NewUser;
 
 use crate::{
+    audit_trail::{self, Entity},
     auth::{self, TokenResponse},
+    client_info::ClientInfo,
     error::ApiError,
     state::AppState,
 };
@@ -27,9 +29,10 @@ struct LoginRequest {
 
 async fn login(
     State(state): State<AppState>,
+    client: ClientInfo,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
-    let user = auth::authenticate_local(&state.pool, &req.email, &req.password).await?;
+    let user = auth::authenticate_local(&state.pool, &req.email, &req.password, &client).await?;
     let (access_token, refresh_token) = auth::issue_token_pair(&state, &user).await?;
     Ok(Json(TokenResponse {
         access_token,
@@ -53,6 +56,7 @@ struct RegisterRequest {
 /// the API directly while the toggle is off.
 async fn register(
     State(state): State<AppState>,
+    client: ClientInfo,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let settings = org_settings::get(&state.pool).await?;
@@ -87,6 +91,14 @@ async fn register(
             role: None,
         },
         Some(&password_hash),
+    )
+    .await?;
+    audit_trail::record(
+        &state.pool,
+        Some(user.id),
+        "user.register",
+        Entity::new("user", user.id, &user.display_name),
+        serde_json::json!({ "email": user.email, "client": client }),
     )
     .await?;
 
@@ -149,12 +161,13 @@ struct PasswordResetRequest {
 /// per-request secret.
 async fn request_password_reset(
     State(state): State<AppState>,
+    client: ClientInfo,
     Json(req): Json<PasswordResetRequest>,
 ) -> Result<StatusCode, ApiError> {
     let mailer = state.mailer.as_deref().ok_or_else(|| {
         ApiError::NotFound("password reset is not enabled on this deployment".into())
     })?;
-    auth::send_password_reset_email(&state.pool, mailer, &req.email).await?;
+    auth::send_password_reset_email(&state.pool, mailer, &req.email, &client).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -166,6 +179,7 @@ struct PasswordResetConfirm {
 
 async fn confirm_password_reset(
     State(state): State<AppState>,
+    client: ClientInfo,
     Json(req): Json<PasswordResetConfirm>,
 ) -> Result<(), ApiError> {
     if req.new_password.len() < 12 {
@@ -174,11 +188,5 @@ async fn confirm_password_reset(
         ));
     }
 
-    let user_id = auth::redeem_password_reset_token(&state.pool, &req.token).await?;
-    let password_hash = auth::hash_password(&req.new_password)?;
-    users::set_password_hash(&state.pool, user_id, &password_hash).await?;
-    // A password reset should also sign out anyone using the old (possibly
-    // compromised) password -- same reasoning as deactivating a user.
-    auth::revoke_all_sessions(&state.pool, user_id).await?;
-    Ok(())
+    auth::reset_password(&state.pool, &req.token, &req.new_password, &client).await
 }

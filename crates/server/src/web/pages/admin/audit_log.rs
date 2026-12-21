@@ -1,17 +1,27 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use askama::Template;
 use axum::{
     Router,
+    body::Body,
     extract::{Query, State},
-    response::Response,
+    http::header,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde::Deserialize;
-use servcat_db::repositories::{audit, users};
+use serde_json::{Value as JsonValue, json};
+use servcat_db::{
+    DbError, Pool,
+    repositories::{audit, catalog, departments, org_settings, users, workflow_definitions},
+};
+use servcat_model::{AuditFilter, AuditLogEntry, Timestamp, User};
 use uuid::Uuid;
 
 use crate::{
+    admin_ops,
+    audit_trail::{self, AuditQuery, Entity},
+    error::ApiError,
     state::AppState,
     web::{
         layout::Layout,
@@ -23,23 +33,39 @@ use crate::{
 use super::require_admin;
 
 const PAGE_SIZE: i64 = 50;
+const EXPORT_BATCH: i64 = 1000;
+/// Longer values are cut on the page; the CSV and the API have them whole.
+const MAX_VALUE_CHARS: usize = 200;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/admin/audit-log", get(list))
+    Router::new()
+        .route("/admin/audit-log", get(list))
+        .route("/admin/audit-log.csv", get(export))
 }
 
-/// One row as the template actually renders it -- the actor's display name
-/// resolved (rather than a bare `actor_user_id`) and `metadata_json`
-/// stringified, so the template only ever does field access, never a
-/// method call Askama might pass arguments to unexpectedly (see
-/// `is_selected_parent` in `admin/departments.rs`).
+/// One row as the template actually renders it, so the template only ever
+/// does field access, never a method call Askama might pass arguments to
+/// unexpectedly (see `is_selected_parent` in `admin/departments.rs`).
 struct AuditRow {
     actor_label: String,
     action: String,
     entity_type: String,
-    entity_id: Option<String>,
-    metadata: Option<String>,
+    entity_name: String,
+    /// Shows everything else recorded about the same thing.
+    entity_link: Option<String>,
+    details: Vec<Detail>,
     created_at: chrono::DateTime<chrono::Utc>,
+}
+
+struct Detail {
+    label: String,
+    value: String,
+}
+
+struct Choice {
+    value: String,
+    label: String,
+    selected: bool,
 }
 
 #[derive(Template)]
@@ -48,73 +74,337 @@ struct AuditLogTemplate {
     layout: Layout,
     admin_section: &'static str,
     rows: Vec<AuditRow>,
+    total: i64,
     page: i64,
     total_pages: i64,
-    has_prev: bool,
-    has_next: bool,
-    /// Precomputed rather than done as `page - 1`/`page + 1` in the
-    /// template -- Askama's arithmetic has no precedent elsewhere in this
-    /// codebase, so plain field access is the safer bet.
-    prev_page: i64,
-    next_page: i64,
+    prev_link: Option<String>,
+    next_link: Option<String>,
+    export_link: String,
+    filtered: bool,
+    query: AuditQuery,
+    actors: Vec<Choice>,
+    actions: Vec<Choice>,
+    entity_types: Vec<Choice>,
 }
 
 #[derive(Deserialize)]
-struct AuditLogQuery {
+struct PageQuery {
     page: Option<i64>,
 }
 
 async fn list(
     State(state): State<AppState>,
     WebUser(user): WebUser,
-    Query(query): Query<AuditLogQuery>,
+    Query(PageQuery { page }): Query<PageQuery>,
+    Query(query): Query<AuditQuery>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
     let layout = Layout::load(&state, &user, "admin").await?;
+    let filter = query.filter(&layout.timezone)?;
 
-    let page = query.page.unwrap_or(1).max(1);
-    let total = audit::count(&state.pool).await?;
-    let entries = audit::list(&state.pool, page - 1, PAGE_SIZE).await?;
-
-    let mut actor_names: HashMap<Uuid, String> = HashMap::new();
-    let mut rows = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let actor_label = match entry.actor_user_id {
-            Some(actor_id) => match actor_names.get(&actor_id) {
-                Some(name) => name.clone(),
-                None => {
-                    let name = users::get_by_id(&state.pool, actor_id)
-                        .await?
-                        .map(|u| u.display_name)
-                        .unwrap_or_else(|| "(deactivated or removed user)".to_string());
-                    actor_names.insert(actor_id, name.clone());
-                    name
-                }
-            },
-            None => "System".to_string(),
-        };
-
-        rows.push(AuditRow {
-            actor_label,
-            action: entry.action,
-            entity_type: entry.entity_type,
-            entity_id: entry.entity_id,
-            metadata: entry.metadata_json.map(|v| v.to_string()),
-            created_at: entry.created_at,
-        });
-    }
-
+    let page = page.unwrap_or(1).max(1);
+    let total = audit::count(&state.pool, &filter).await?;
+    let entries = audit::list(&state.pool, &filter, page - 1, PAGE_SIZE).await?;
     let total_pages = ((total.max(0) + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+
+    let people = users::list(&state.pool, true).await?;
+    let names = names(&state.pool, &people).await?;
+    let rows = entries.into_iter().map(|e| row(e, &names)).collect();
+
+    let filters = query.encode();
+    let page_link = |page: i64| match filters.as_str() {
+        "" => format!("/admin/audit-log?page={page}"),
+        _ => format!("/admin/audit-log?{filters}&page={page}"),
+    };
+    let choice = |value: String, label: String, current: &str| Choice {
+        selected: value == current,
+        value,
+        label,
+    };
+    let mut actors = vec![choice(
+        "system".into(),
+        "System / not signed in".into(),
+        &query.actor,
+    )];
+    actors.extend(people.iter().map(|u| {
+        let label = format!("{} ({})", u.display_name, u.email);
+        choice(u.id.to_string(), label, &query.actor)
+    }));
 
     Ok(html(AuditLogTemplate {
         layout,
         admin_section: "audit-log",
         rows,
+        total,
         page,
         total_pages,
-        has_prev: page > 1,
-        has_next: page < total_pages,
-        prev_page: page - 1,
-        next_page: page + 1,
+        prev_link: (page > 1).then(|| page_link(page - 1)),
+        next_link: (page < total_pages).then(|| page_link(page + 1)),
+        export_link: format!("/admin/audit-log.csv?{filters}"),
+        filtered: !filters.is_empty(),
+        actors,
+        actions: action_groups(audit::actions(&state.pool).await?)
+            .into_iter()
+            .map(|a| choice(a.clone(), a, &query.action))
+            .collect(),
+        entity_types: audit::entity_types(&state.pool)
+            .await?
+            .into_iter()
+            .map(|t| choice(t.clone(), t, &query.entity_type))
+            .collect(),
+        query,
     }))
+}
+
+/// The recorded actions, each group preceded by a `group.*` for all of it.
+fn action_groups(actions: Vec<String>) -> Vec<String> {
+    let groups: BTreeSet<String> = actions
+        .iter()
+        .filter_map(|a| a.split_once('.'))
+        .map(|(group, _)| format!("{group}.*"))
+        .collect();
+    // '*' sorts before every letter, so each group lands above its members.
+    groups
+        .into_iter()
+        .chain(actions)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// What the ids that turn up in entries are called today.
+async fn names(pool: &Pool, people: &[User]) -> Result<HashMap<String, String>, ApiError> {
+    let mut names = HashMap::new();
+    for user in people {
+        names.insert(user.id.to_string(), user.display_name.clone());
+    }
+    for department in departments::list(pool).await? {
+        names.insert(department.id.to_string(), department.name);
+    }
+    for item in catalog::list(pool, true).await? {
+        names.insert(item.id.to_string(), item.name);
+    }
+    for definition in workflow_definitions::list(pool, false).await? {
+        names.insert(
+            definition.id.to_string(),
+            admin_ops::workflow_name(&definition),
+        );
+    }
+    Ok(names)
+}
+
+fn actor_label(entry: &AuditLogEntry, names: &HashMap<String, String>) -> String {
+    match entry.actor_user_id {
+        Some(id) => names
+            .get(&id.to_string())
+            .cloned()
+            .unwrap_or_else(|| "(removed user)".into()),
+        None if entry.action.starts_with("auth.") => "Not signed in".into(),
+        None => "System".into(),
+    }
+}
+
+fn row(entry: AuditLogEntry, names: &HashMap<String, String>) -> AuditRow {
+    let actor_label = actor_label(&entry, names);
+    let mut metadata = match entry.metadata_json {
+        Some(JsonValue::Object(map)) => map,
+        _ => Default::default(),
+    };
+    let stored_name = metadata
+        .remove("name")
+        .and_then(|n| n.as_str().map(str::to_string));
+    let entity_name = stored_name
+        .or_else(|| names.get(entry.entity_id.as_ref()?).cloned())
+        .or_else(|| entry.entity_id.clone())
+        .unwrap_or_default();
+
+    let mut details = Vec::new();
+    if let Some(JsonValue::Object(changes)) = metadata.remove("changes") {
+        for (label, change) in changes {
+            let value = format!(
+                "{} \u{2192} {}",
+                display(&change["from"], names),
+                display(&change["to"], names)
+            );
+            details.push(Detail { label, value });
+        }
+    }
+    if let Some(JsonValue::Object(client)) = metadata.remove("client") {
+        metadata.extend(client);
+    }
+    for (label, value) in metadata.iter().filter(|(_, v)| !v.is_null()) {
+        details.push(Detail {
+            label: label.clone(),
+            value: display(value, names),
+        });
+    }
+
+    AuditRow {
+        actor_label,
+        action: entry.action,
+        entity_type: entry.entity_type,
+        entity_name,
+        entity_link: entry.entity_id.map(|id| {
+            let query = AuditQuery {
+                entity_id: id,
+                ..Default::default()
+            };
+            format!("/admin/audit-log?{}", query.encode())
+        }),
+        details,
+        created_at: entry.created_at,
+    }
+}
+
+fn display(value: &JsonValue, names: &HashMap<String, String>) -> String {
+    let text = match value {
+        JsonValue::Null => "(none)".into(),
+        JsonValue::String(s) if s.is_empty() => "(blank)".into(),
+        JsonValue::String(s) => names.get(s).cloned().unwrap_or_else(|| s.clone()),
+        other => other.to_string(),
+    };
+    if text.chars().count() > MAX_VALUE_CHARS {
+        let cut: String = text.chars().take(MAX_VALUE_CHARS).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        text
+    }
+}
+
+/// Everything matching the filters, streamed so that size isn't a limit.
+async fn export(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Query(query): Query<AuditQuery>,
+) -> Result<Response, WebError> {
+    require_admin(&user)?;
+    let filter = query.filter(&org_settings::get(&state.pool).await?.timezone)?;
+    let people = users::list(&state.pool, true).await?;
+    let names = names(&state.pool, &people).await?;
+    let emails = people.into_iter().map(|u| (u.id, u.email)).collect();
+
+    audit_trail::record(
+        &state.pool,
+        Some(user.id),
+        "audit_log.export",
+        Entity {
+            kind: "audit_log",
+            id: None,
+            name: "Audit log",
+        },
+        json!({ "filters": Some(query.encode()).filter(|f| !f.is_empty()) }),
+    )
+    .await?;
+
+    let export = Export {
+        pool: state.pool.clone(),
+        filter,
+        names,
+        emails,
+        after: None,
+        finished: false,
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"audit-log.csv\"",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        Body::from_stream(futures_util::stream::try_unfold(export, next_chunk)),
+    )
+        .into_response())
+}
+
+struct Export {
+    pool: Pool,
+    filter: AuditFilter,
+    names: HashMap<String, String>,
+    emails: HashMap<Uuid, String>,
+    /// The last entry written.
+    after: Option<(Timestamp, Uuid)>,
+    finished: bool,
+}
+
+async fn next_chunk(mut export: Export) -> Result<Option<(String, Export)>, DbError> {
+    if export.finished {
+        return Ok(None);
+    }
+    let entries =
+        audit::list_after(&export.pool, &export.filter, export.after, EXPORT_BATCH).await?;
+    let mut out = String::new();
+    if export.after.is_none() {
+        out.push_str(
+            "time_utc,actor,actor_email,actor_id,action,entity_type,entity_id,details\r\n",
+        );
+    }
+    export.finished = (entries.len() as i64) < EXPORT_BATCH;
+    export.after = entries.last().map(|e| (e.created_at, e.id));
+
+    for entry in entries {
+        let actor = actor_label(&entry, &export.names);
+        let email = entry
+            .actor_user_id
+            .and_then(|id| export.emails.get(&id).cloned());
+        let fields = [
+            entry.created_at.to_rfc3339(),
+            actor,
+            email.unwrap_or_default(),
+            entry
+                .actor_user_id
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+            entry.action,
+            entry.entity_type,
+            entry.entity_id.unwrap_or_default(),
+            entry
+                .metadata_json
+                .map(|m| m.to_string())
+                .unwrap_or_default(),
+        ];
+        out.push_str(&fields.map(|f| csv_field(&f)).join(","));
+        out.push_str("\r\n");
+    }
+    Ok(Some((out, export)))
+}
+
+/// Quoted, and defused: a spreadsheet runs a cell starting with one of these
+/// as a formula, and some of what's here was typed by strangers.
+fn csv_field(value: &str) -> String {
+    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{guard}{}\"", value.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_fields_are_quoted_and_cannot_be_formulas() {
+        assert_eq!(csv_field("a,\"b\"\n"), "\"a,\"\"b\"\"\n\"");
+        assert_eq!(csv_field("=HYPERLINK(1)"), "\"'=HYPERLINK(1)\"");
+        assert_eq!(csv_field("@x"), "\"'@x\"");
+    }
+
+    #[test]
+    fn action_groups_come_just_above_their_actions() {
+        let actions = ["approval.approve", "approver_group.create", "auth.login"];
+        assert_eq!(
+            action_groups(actions.map(String::from).into()),
+            [
+                "approval.*",
+                "approval.approve",
+                "approver_group.*",
+                "approver_group.create",
+                "auth.*",
+                "auth.login"
+            ]
+        );
+    }
 }

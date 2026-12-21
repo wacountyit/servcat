@@ -9,7 +9,9 @@ use servcat_db::repositories::users;
 use servcat_model::{NewUser, User};
 
 use crate::{
+    audit_trail::{self, Entity},
     auth::{self, TokenResponse},
+    client_info::ClientInfo,
     error::ApiError,
     sso::AuthenticatedIdentity,
     state::AppState,
@@ -37,6 +39,7 @@ struct CallbackQuery {
 
 async fn callback(
     State(state): State<AppState>,
+    client: ClientInfo,
     Query(query): Query<CallbackQuery>,
 ) -> Result<Response, ApiError> {
     let sso = state.sso.as_ref().ok_or_else(sso_not_configured)?;
@@ -54,6 +57,14 @@ async fn callback(
     let identity = sso.complete_login(&code, &state_param).await?;
     let user = provision_or_link_user(&state, &identity).await?;
     if !user.is_active {
+        audit_trail::record_failed_login(
+            &state.pool,
+            Some(&user),
+            &user.email,
+            "deactivated",
+            &client,
+        )
+        .await?;
         return Err(ApiError::Unauthorized);
     }
 
@@ -88,16 +99,15 @@ async fn provision_or_link_user(
                 "this email is already linked to a different sign-in method".into(),
             ));
         }
-        return users::link_external_idp_subject(
-            &state.pool,
-            user.id,
-            &identity.external_idp_subject,
-        )
-        .await?
-        .ok_or_else(|| ApiError::NotFound("user not found".into()));
+        let linked =
+            users::link_external_idp_subject(&state.pool, user.id, &identity.external_idp_subject)
+                .await?
+                .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
+        record_sso_account(state, "user.sso_link", &linked).await?;
+        return Ok(linked);
     }
 
-    users::create(
+    let created = users::create(
         &state.pool,
         &NewUser {
             email: identity.email.clone(),
@@ -111,8 +121,20 @@ async fn provision_or_link_user(
         },
         None,
     )
+    .await?;
+    record_sso_account(state, "user.sso_create", &created).await?;
+    Ok(created)
+}
+
+async fn record_sso_account(state: &AppState, action: &str, user: &User) -> Result<(), ApiError> {
+    audit_trail::record(
+        &state.pool,
+        Some(user.id),
+        action,
+        Entity::new("user", user.id, &user.display_name),
+        serde_json::json!({ "email": user.email }),
+    )
     .await
-    .map_err(ApiError::from)
 }
 
 #[derive(Deserialize)]
@@ -122,14 +144,12 @@ struct SsoTokenRequest {
 
 async fn token(
     State(state): State<AppState>,
+    client: ClientInfo,
     Json(req): Json<SsoTokenRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let sso = state.sso.as_ref().ok_or_else(sso_not_configured)?;
     let user_id = sso.redeem_handoff_code(&req.code)?;
-    let user = users::get_by_id(&state.pool, user_id)
-        .await?
-        .filter(|u| u.is_active)
-        .ok_or(ApiError::Unauthorized)?;
+    let user = auth::authenticate_sso(&state.pool, user_id, &client).await?;
 
     let (access_token, refresh_token) = auth::issue_token_pair(&state, &user).await?;
     Ok(Json(TokenResponse {

@@ -22,3 +22,24 @@ pub struct NewAuditLogEntry {
     pub entity_id: Option<String>,
     pub metadata_json: Option<JsonValue>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditActor {
+    User(Id),
+    /// Nobody signed in: background work, and failed sign-ins.
+    System,
+}
+
+/// Which audit entries to read; `None` everywhere means all of them.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    pub actor: Option<AuditActor>,
+    /// An exact action, or everything under a prefix: `approval.*`.
+    pub action: Option<String>,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<String>,
+    /// At or after.
+    pub from: Option<Timestamp>,
+    /// Strictly before.
+    pub before: Option<Timestamp>,
+}

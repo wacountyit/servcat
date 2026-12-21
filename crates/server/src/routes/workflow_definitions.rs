@@ -8,7 +8,7 @@ use servcat_db::repositories::workflow_definitions;
 use servcat_model::{NewWorkflowDefinition, Role, WorkflowDefinition};
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, error::ApiError, state::AppState};
+use crate::{admin_ops, auth::AuthUser, error::ApiError, state::AppState};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -42,8 +42,9 @@ async fn create(
     Json(new_def): Json<NewWorkflowDefinition>,
 ) -> Result<Json<WorkflowDefinition>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    let created = workflow_definitions::create(&state.pool, &new_def, auth_user.0.id).await?;
-    Ok(Json(created))
+    Ok(Json(
+        admin_ops::create_workflow(&state.pool, &auth_user.0, &new_def).await?,
+    ))
 }
 
 async fn publish(
@@ -52,8 +53,7 @@ async fn publish(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    workflow_definitions::set_published(&state.pool, id, true).await?;
-    Ok(())
+    admin_ops::set_workflow_published(&state.pool, &auth_user.0, id, true).await
 }
 
 async fn unpublish(
@@ -62,6 +62,5 @@ async fn unpublish(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    workflow_definitions::set_published(&state.pool, id, false).await?;
-    Ok(())
+    admin_ops::set_workflow_published(&state.pool, &auth_user.0, id, false).await
 }

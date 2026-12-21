@@ -60,7 +60,7 @@ via a session cookie instead, and isn't listed here.
 | PUT | `/api/admin/routing-settings` | admin | fallback group, support contact, head escalation, reminder days, delegate escalation |
 | GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
 | PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
-| GET | `/api/audit-log` | admin | paginated audit trail (`?page=`, `?page_size=`, newest first) |
+| GET | `/api/audit-log` | admin | paginated audit trail, newest first (`?page=`, `?page_size=`; filters `actor` (user id or `system`), `action` (exact, or `approval.*`), `entity_type`, `entity_id`, `from`, `to` as `YYYY-MM-DD`) |
 
 Answering the last question, or approving the last step, returns as soon as
 the ticket is queued: the instance comes back as `submitting`, not

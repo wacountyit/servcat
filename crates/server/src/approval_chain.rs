@@ -537,6 +537,11 @@ pub async fn set_service_steps(
             )));
         }
     }
+    let before: Vec<String> = approval_chains::service_steps(pool, item.id)
+        .await?
+        .iter()
+        .map(|s| s.spec().to_string())
+        .collect();
     approval_chains::replace_service_steps(pool, item.id, steps).await?;
 
     let label = if steps.is_empty() {
@@ -560,17 +565,14 @@ pub async fn set_service_steps(
     }
 
     if let Some(actor) = actor {
-        servcat_db::repositories::audit::record(
+        let list = |steps: Vec<String>| serde_json::json!({ "steps": steps });
+        crate::audit_trail::record_change(
             pool,
-            &servcat_model::NewAuditLogEntry {
-                actor_user_id: Some(actor.id),
-                action: "catalog.approval_steps.update".into(),
-                entity_type: "service_catalog_item".into(),
-                entity_id: Some(item.id.to_string()),
-                metadata_json: Some(serde_json::json!({
-                    "steps": steps.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-                })),
-            },
+            actor.id,
+            "catalog.approval_steps.update",
+            crate::audit_trail::Entity::new("service_catalog_item", item.id, &item.name),
+            &list(before),
+            &list(steps.iter().map(|s| s.to_string()).collect()),
         )
         .await?;
     }

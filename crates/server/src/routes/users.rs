@@ -4,15 +4,15 @@ use axum::{
     routing::{get, patch, post},
 };
 use serde::Deserialize;
-use serde_json::json;
-use servcat_db::repositories::{audit, users};
-use servcat_model::{NewAuditLogEntry, NewUser, Role, UpdateUser, UserProfile};
+use servcat_db::repositories::users;
+use servcat_model::{NewUser, Role, UpdateUser, UserProfile};
 use uuid::Uuid;
 
 use crate::{
     auth::{AuthUser, hash_password},
     error::ApiError,
     state::AppState,
+    user_admin,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -63,18 +63,7 @@ async fn create_user(
 
     let created = users::create(&state.pool, &new_user, password_hash.as_deref()).await?;
 
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(auth_user.0.id),
-            action: "user.create".into(),
-            entity_type: "user".into(),
-            entity_id: Some(created.id.to_string()),
-            metadata_json: Some(json!({ "email": created.email, "roles": created.roles })),
-        },
-    )
-    .await?;
-
+    user_admin::record_created(&state.pool, &auth_user.0, &created).await?;
     Ok(Json(created.into()))
 }
 
@@ -87,27 +76,19 @@ async fn update_user(
     auth_user.require_role(&[Role::Admin])?;
 
     if patch.is_active == Some(false) {
-        crate::user_admin::ensure_can_deactivate(&state.pool, &auth_user.0, id).await?;
+        user_admin::ensure_can_deactivate(&state.pool, &auth_user.0, id).await?;
     }
     if let Some(roles) = patch.requested_roles() {
-        crate::user_admin::set_roles(&state.pool, &auth_user.0, id, &roles).await?;
+        user_admin::set_roles(&state.pool, &auth_user.0, id, &roles).await?;
     }
+    let before = users::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
     let updated = users::update(&state.pool, id, &patch)
         .await?
         .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
 
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(auth_user.0.id),
-            action: "user.update".into(),
-            entity_type: "user".into(),
-            entity_id: Some(id.to_string()),
-            metadata_json: None,
-        },
-    )
-    .await?;
-
+    user_admin::record_updated(&state.pool, &auth_user.0, &before, &updated).await?;
     Ok(Json(updated.into()))
 }
 
@@ -117,22 +98,5 @@ async fn deactivate_user(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    crate::user_admin::ensure_can_deactivate(&state.pool, &auth_user.0, id).await?;
-
-    users::deactivate(&state.pool, id).await?;
-    crate::auth::revoke_all_sessions(&state.pool, id).await?;
-
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(auth_user.0.id),
-            action: "user.deactivate".into(),
-            entity_type: "user".into(),
-            entity_id: Some(id.to_string()),
-            metadata_json: None,
-        },
-    )
-    .await?;
-
-    Ok(())
+    user_admin::deactivate(&state.pool, &auth_user.0, id).await
 }

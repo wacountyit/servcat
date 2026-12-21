@@ -7,8 +7,8 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::{audit, departments, users};
-use servcat_model::{Department, NewAuditLogEntry, NewUser, Role, UpdateUser, User};
+use servcat_db::repositories::{departments, users};
+use servcat_model::{Department, NewUser, Role, UpdateUser, User};
 use uuid::Uuid;
 
 use crate::{
@@ -204,19 +204,7 @@ async fn create(
     )
     .await?;
 
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(user.id),
-            action: "user.create".into(),
-            entity_type: "user".into(),
-            entity_id: Some(created.id.to_string()),
-            metadata_json: Some(
-                serde_json::json!({ "email": created.email, "roles": created.roles }),
-            ),
-        },
-    )
-    .await?;
+    user_admin::record_created(&state.pool, &user, &created).await?;
 
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -258,6 +246,9 @@ async fn update(
     }
     result?;
 
+    let before = users::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
     users::set_department_and_manager(&state.pool, id, department_id, manager_user_id).await?;
     let updated = users::update(
         &state.pool,
@@ -270,21 +261,7 @@ async fn update(
     .await?
     .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
 
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(user.id),
-            action: "user.update".into(),
-            entity_type: "user".into(),
-            entity_id: Some(updated.id.to_string()),
-            metadata_json: Some(serde_json::json!({
-                "department_id": department_id,
-                "manager_user_id": manager_user_id,
-                "is_active": is_active,
-            })),
-        },
-    )
-    .await?;
+    user_admin::record_updated(&state.pool, &user, &before, &updated).await?;
 
     Ok(Redirect::to("/admin/users").into_response())
 }
@@ -300,25 +277,10 @@ async fn deactivate(
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
     if let Err(err @ (ApiError::Conflict(_) | ApiError::BadRequest(_))) =
-        user_admin::ensure_can_deactivate(&state.pool, &user, id).await
+        user_admin::deactivate(&state.pool, &user, id).await
     {
         return render(&state, &user, Some(err.to_string())).await;
     }
-
-    users::deactivate(&state.pool, id).await?;
-    crate::auth::revoke_all_sessions(&state.pool, id).await?;
-
-    audit::record(
-        &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(user.id),
-            action: "user.deactivate".into(),
-            entity_type: "user".into(),
-            entity_id: Some(id.to_string()),
-            metadata_json: None,
-        },
-    )
-    .await?;
 
     Ok(Redirect::to("/admin/users").into_response())
 }

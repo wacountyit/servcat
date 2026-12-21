@@ -12,13 +12,14 @@ use axum::{
 };
 use serde::Deserialize;
 use servcat_db::repositories::{approver_groups, departments, org_settings, users};
-use servcat_model::{HeadSelfEscalation, RoutingSettings, UpdateUser, User};
+use servcat_model::{ApproverGroup, HeadSelfEscalation, RoutingSettings, UpdateUser, User};
 use uuid::Uuid;
 
 use crate::{
     error::ApiError,
     routing_admin::{self, GroupWithMembers, RoutingReport},
     state::AppState,
+    user_admin,
     web::{
         layout::Layout,
         render::{WebError, html},
@@ -222,31 +223,17 @@ async fn bulk_fix(
         if manager_user_id == Some(target) {
             continue;
         }
-        users::update(
-            &state.pool,
-            target,
-            &UpdateUser {
-                department_id,
-                manager_user_id,
-                ..Default::default()
-            },
-        )
-        .await?;
-        servcat_db::repositories::audit::record(
-            &state.pool,
-            &servcat_model::NewAuditLogEntry {
-                actor_user_id: Some(user.id),
-                action: "user.update".into(),
-                entity_type: "user".into(),
-                entity_id: Some(target.to_string()),
-                metadata_json: Some(serde_json::json!({
-                    "department_id": department_id,
-                    "manager_user_id": manager_user_id,
-                    "via": "routing_bulk_fix",
-                })),
-            },
-        )
-        .await?;
+        let Some(before) = users::get_by_id(&state.pool, target).await? else {
+            continue;
+        };
+        let patch = UpdateUser {
+            department_id,
+            manager_user_id,
+            ..Default::default()
+        };
+        if let Some(after) = users::update(&state.pool, target, &patch).await? {
+            user_admin::record_updated(&state.pool, &user, &before, &after).await?;
+        }
         fixed += 1;
     }
     Ok(Redirect::to(&format!("/admin/routing?fixed={fixed}")).into_response())
@@ -270,7 +257,7 @@ async fn create_group(
     }
     let description = Some(form.description.trim()).filter(|d| !d.is_empty());
     let group = approver_groups::ensure(&state.pool, name, description).await?;
-    routing_admin::audit_group_change(&state.pool, &user, group.id, "approver_group.create", None)
+    routing_admin::audit_group_change(&state.pool, &user, &group, "approver_group.create", None)
         .await?;
     Ok(Redirect::to("/admin/routing#groups").into_response())
 }
@@ -280,6 +267,12 @@ struct MemberForm {
     user_id: Uuid,
 }
 
+async fn load_group(state: &AppState, id: Uuid) -> Result<ApproverGroup, ApiError> {
+    approver_groups::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("approver group not found".into()))
+}
+
 async fn add_member(
     State(state): State<AppState>,
     WebUser(user): WebUser,
@@ -287,11 +280,12 @@ async fn add_member(
     Form(form): Form<MemberForm>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
+    let group = load_group(&state, id).await?;
     approver_groups::add_member(&state.pool, id, form.user_id).await?;
     routing_admin::audit_group_change(
         &state.pool,
         &user,
-        id,
+        &group,
         "approver_group.member.add",
         Some(form.user_id),
     )
@@ -305,11 +299,12 @@ async fn remove_member(
     Path((id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
+    let group = load_group(&state, id).await?;
     approver_groups::remove_member(&state.pool, id, user_id).await?;
     routing_admin::audit_group_change(
         &state.pool,
         &user,
-        id,
+        &group,
         "approver_group.member.remove",
         Some(user_id),
     )

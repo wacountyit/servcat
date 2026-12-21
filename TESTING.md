@@ -26,7 +26,7 @@ Jira, GLPI, Freshservice and a webhook receiver. These tests are skipped
 server they may create and drop `servcat_it_*` databases on:
 
 ```
-docker run -d --name servcat-test-db -e MARIADB_ROOT_PASSWORD=testroot \
+docker run -d --name servcat-test-db --tmpfs /var/lib/mysql -e MARIADB_ROOT_PASSWORD=testroot \
     -p 127.0.0.1:33307:3306 mariadb:11
 TEST_DATABASE_URL=mysql://root:testroot@127.0.0.1:33307 cargo test --workspace
 ```
@@ -37,6 +37,9 @@ routing problem's specific code, delegates, reminders, rejection, nobody
 approving their own request, child requests from a new-hire form),
 multi-role permissions on every admin API route and page, role-change
 guards, and users/roles surviving migrations 0014-0016 up, down, and up.
+
+They also cover the audit log (`audit.rs`): an entry for admin changes,
+decisions, sign-ins and ticket outcomes, plus filters and CSV export.
 
 They also cover ticket dispatch (`dispatch.rs`): an outage losing and
 duplicating nothing on any connector, a ticket created despite an error, a
@@ -166,10 +169,13 @@ API; there is no frontend in this repo yet to click through.
 
 ### Audit log
 
-- [ ] Creating, updating, and deactivating a user each add a row to
-      `audit_log`, visible newest-first at `/admin/audit-log` and via
-      `GET /api/audit-log`; the actor shown is the admin who did it, not
-      the affected user.
+- [ ] Sign in through your real reverse proxy: the `auth.login` entry's
+      `forwarded_for` is your own address.
+- [ ] Approve a request, edit a service, and sign in with a wrong password:
+      all three are at the top of `/admin/audit-log`, with the right person
+      and, for the edit, the old and new values.
+- [ ] Filter by a person and a date, then download the CSV: it opens in
+      Excel and holds the same entries.
 - [ ] `/admin/audit-log` and `GET /api/audit-log` both return 403 for a
       non-admin.
 - [ ] With more than one page of entries, `?page=2` shows the next-older

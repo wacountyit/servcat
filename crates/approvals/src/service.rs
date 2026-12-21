@@ -4,10 +4,13 @@ use chrono::{Duration as ChronoDuration, Utc};
 use servcat_db::{
     Pool,
     repositories::{
-        approvals as approvals_repo, catalog, instances as instances_repo, org_settings, users,
+        approvals as approvals_repo, audit, catalog, instances as instances_repo, org_settings,
+        users,
     },
 };
-use servcat_model::{ApprovalDecision, ApprovalStatus, ApproverResolution, PendingApproval, User};
+use servcat_model::{
+    ApprovalDecision, ApprovalStatus, ApproverResolution, NewAuditLogEntry, PendingApproval, User,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -205,6 +208,18 @@ pub async fn decide(
         // duplicate request.
         return Err(ApprovalsError::AlreadyDecided(approval_id));
     }
+    let action = match decision {
+        ApprovalDecision::Approve => "approval.approve",
+        ApprovalDecision::Reject => "approval.reject",
+    };
+    record_outcome(
+        pool,
+        action,
+        &approval,
+        Some(deciding_user_id),
+        comment.as_deref(),
+    )
+    .await;
     approvals_repo::supersede_siblings(
         pool,
         approval.workflow_instance_id,
@@ -216,6 +231,42 @@ pub async fn decide(
     approvals_repo::get_by_id(pool, approval_id)
         .await?
         .ok_or(ApprovalsError::NotFound(approval_id))
+}
+
+/// Audits how `approval` ended, against the request it was for. The
+/// decision has already been made, so nothing here can fail it.
+pub(crate) async fn record_outcome(
+    pool: &Pool,
+    action: &str,
+    approval: &PendingApproval,
+    actor: Option<Uuid>,
+    comment: Option<&str>,
+) {
+    let name = item_name(pool, approval.workflow_instance_id)
+        .await
+        .unwrap_or_else(|_| "(unknown request)".into());
+    let mut metadata = serde_json::json!({
+        "name": name,
+        "approval_id": approval.id,
+        "step": approval.step_id,
+    });
+    if let Some(comment) = comment {
+        metadata["comment"] = comment.into();
+    }
+    if actor != Some(approval.approver_user_id) {
+        metadata["assigned_to_user_id"] = approval.approver_user_id.to_string().into();
+    }
+    audit::record_or_log(
+        pool,
+        &NewAuditLogEntry {
+            actor_user_id: actor,
+            action: action.into(),
+            entity_type: "workflow_instance".into(),
+            entity_id: Some(approval.workflow_instance_id.to_string()),
+            metadata_json: Some(metadata),
+        },
+    )
+    .await;
 }
 
 pub fn default_notifier() -> Arc<dyn ApprovalNotifier> {

@@ -30,7 +30,8 @@ One Rust binary and a MariaDB database. No separate frontend to build or deploy.
 **For IT**
 - Tickets arrive with labelled answers, fulfillment tasks, and the approval trail.
 - If the ticketing system is down, tickets wait and are retried without creating duplicates.
-- A visual workflow builder, self-help deflection reports, and an audit log.
+- A visual workflow builder and self-help deflection reports.
+- A searchable audit log of changes, approvals and sign-ins, with CSV export.
 - Microsoft Entra ID single sign-on, or local accounts.
 
 [FEATURES.md](FEATURES.md) covers all of it, including [what's not there yet](FEATURES.md#known-limitations).

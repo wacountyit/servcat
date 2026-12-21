@@ -8,7 +8,7 @@ use axum::{
 use servcat_db::repositories::org_settings;
 use servcat_model::{OrgSettings, PublicConfig, Role, UpdateOrgSettings};
 
-use crate::{auth::AuthUser, error::ApiError, state::AppState, uploads};
+use crate::{admin_ops, auth::AuthUser, error::ApiError, state::AppState, uploads};
 
 const MAX_LOGO_UPLOAD_BYTES: usize = 6 * 1024 * 1024;
 
@@ -47,7 +47,9 @@ async fn update_settings(
             "'{tz}' is not a recognized IANA timezone name"
         )));
     }
-    Ok(Json(org_settings::update(&state.pool, &patch).await?))
+    Ok(Json(
+        admin_ops::update_settings(&state.pool, &auth_user.0, &patch).await?,
+    ))
 }
 
 fn content_type(headers: &HeaderMap) -> Result<&str, ApiError> {
@@ -77,7 +79,7 @@ async fn upload_logo(
     )
     .await?;
     Ok(Json(
-        org_settings::set_logo_url(&state.pool, Some(&logo_url)).await?,
+        admin_ops::set_logo(&state.pool, &auth_user.0, &current, Some(&logo_url)).await?,
     ))
 }
 
@@ -88,5 +90,7 @@ async fn remove_logo(
     auth_user.require_role(&[Role::Admin])?;
     let current = org_settings::get(&state.pool).await?;
     uploads::delete_logo(&state.uploads_dir, current.logo_url.as_deref()).await;
-    Ok(Json(org_settings::set_logo_url(&state.pool, None).await?))
+    Ok(Json(
+        admin_ops::set_logo(&state.pool, &auth_user.0, &current, None).await?,
+    ))
 }

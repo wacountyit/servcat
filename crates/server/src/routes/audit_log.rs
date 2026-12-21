@@ -4,10 +4,10 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use servcat_db::repositories::audit;
+use servcat_db::repositories::{audit, org_settings};
 use servcat_model::{AuditLogEntry, Role};
 
-use crate::{auth::AuthUser, error::ApiError, state::AppState};
+use crate::{audit_trail::AuditQuery, auth::AuthUser, error::ApiError, state::AppState};
 
 /// Rows per page, and the hard cap on a caller-supplied `page_size` -- large
 /// enough for a human to page through comfortably, small enough that a
@@ -38,6 +38,7 @@ async fn list_audit_log(
     auth_user: AuthUser,
     State(state): State<AppState>,
     Query(query): Query<AuditLogQuery>,
+    Query(filter): Query<AuditQuery>,
 ) -> Result<Json<AuditLogPage>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
 
@@ -47,8 +48,9 @@ async fn list_audit_log(
         .unwrap_or(DEFAULT_PAGE_SIZE)
         .clamp(1, MAX_PAGE_SIZE);
 
-    let total = audit::count(&state.pool).await?;
-    let entries = audit::list(&state.pool, page - 1, page_size).await?;
+    let filter = filter.filter(&org_settings::get(&state.pool).await?.timezone)?;
+    let total = audit::count(&state.pool, &filter).await?;
+    let entries = audit::list(&state.pool, &filter, page - 1, page_size).await?;
 
     Ok(Json(AuditLogPage {
         entries,

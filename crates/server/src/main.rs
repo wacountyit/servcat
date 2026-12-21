@@ -1,8 +1,11 @@
+mod admin_ops;
 mod approval_chain;
 mod approval_reminders;
+mod audit_trail;
 mod auth;
 mod catalog_seed;
 mod child_requests;
+mod client_info;
 mod config;
 mod connector_registry;
 mod demo_seed;
@@ -127,9 +130,13 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(state.config.bind_addr).await?;
     tracing::info!(addr = %state.config.bind_addr, "servcat-server listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // The peer address is recorded with sign-ins (see `client_info`).
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     Ok(())
 }

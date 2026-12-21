@@ -14,4 +14,5 @@ chrono-tz.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
+serde_json.workspace = true
 lettre.workspace = true

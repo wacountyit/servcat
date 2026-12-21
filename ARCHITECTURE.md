@@ -93,6 +93,7 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0015_department_heads_and_routing` | `approver_groups`, `approver_group_members`; (alters `departments`, `org_settings`) | department head/delegate, approver groups, fallback/escalation/reminder settings |
 | `0016_approval_chains` | `service_approval_steps`, `instance_approval_steps`; (alters `pending_approvals`, `workflow_instances`) | per-service approval chains, each request's snapshot, `superseded` approvals, child requests |
 | `0017_ticket_outbox` | (alters `tickets`, `workflow_instances`) | the `submitting` status, and each ticket's attempts, next attempt, and whether one may have got through |
+| `0018_audit_search` | (alters `audit_log`) | sub-second timestamps, and an index for filtering by action |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.

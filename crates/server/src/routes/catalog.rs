@@ -11,7 +11,7 @@ use servcat_model::{
 };
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, error::ApiError, self_help, state::AppState};
+use crate::{admin_ops, auth::AuthUser, error::ApiError, self_help, state::AppState};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -54,7 +54,7 @@ async fn create(
 ) -> Result<Json<ServiceCatalogItem>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
     Ok(Json(
-        catalog::create(&state.pool, &new_item, auth_user.0.id).await?,
+        admin_ops::create_item(&state.pool, &auth_user.0, &new_item).await?,
     ))
 }
 
@@ -65,16 +65,9 @@ async fn update(
     Json(patch): Json<UpdateServiceCatalogItem>,
 ) -> Result<Json<ServiceCatalogItem>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    let before = catalog::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
-    let updated = catalog::update(&state.pool, id, &patch)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
-    if updated.kind != before.kind {
-        self_help::record_kind_change(&state.pool, auth_user.0.id, &before, &updated).await?;
-    }
-    Ok(Json(updated))
+    Ok(Json(
+        admin_ops::update_item(&state.pool, &auth_user.0, id, &patch).await?,
+    ))
 }
 
 async fn deactivate(
@@ -83,8 +76,7 @@ async fn deactivate(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    catalog::deactivate(&state.pool, id).await?;
-    Ok(())
+    admin_ops::deactivate_item(&state.pool, &auth_user.0, id).await
 }
 
 async fn active_item(state: &AppState, id: Uuid) -> Result<ServiceCatalogItem, ApiError> {

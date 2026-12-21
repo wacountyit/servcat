@@ -1,0 +1,3 @@
+DROP INDEX idx_audit_log_action ON audit_log;
+ALTER TABLE audit_log
+    MODIFY COLUMN created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;

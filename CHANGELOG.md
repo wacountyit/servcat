@@ -19,6 +19,16 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   search tickets.
 - A ticket that can't be prepared (broken mapping, no connector) no longer
   shows an error to whoever clicked; it goes to the Dispatch page.
+- "General Information / Question" in the starter catalog now creates a
+  ticket; before, nobody in IT was shown those questions. **Existing
+  installs: click "Load starter catalog" on `/admin/catalog` once.** An item
+  you pointed at your own workflow is left alone.
+- "Load starter catalog" no longer puts back an approval chain an admin
+  removed.
+- Changing a service's kind is audited as `catalog.update`, no longer
+  `catalog.kind.update`.
+- API: deactivating a service, or publishing a workflow, that doesn't exist
+  now returns 404 instead of succeeding.
 - README split up: features are in FEATURES.md, the API in docs/API.md.
 
 ### Added
@@ -26,6 +36,11 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 - `/admin/dispatch`: failed and waiting tickets, why they failed, and
   re-sending them, optionally with a corrected target or field mapping
   that can be saved to the workflow. Re-sends and corrections are audited.
+- The audit log now records service, workflow, department and settings
+  changes (with before and after values), approval decisions, sign-ins and
+  failed sign-ins with their address, password resets, and ticket outcomes.
+- Audit log filters, on the page and `GET /api/audit-log`, and CSV export.
+- Migration 0018 (reversible): sub-second audit timestamps and an index.
 - Admins are emailed when tickets are given up on.
 - Requests cut off by a crash or restart between approval and ticket are
   picked back up automatically.

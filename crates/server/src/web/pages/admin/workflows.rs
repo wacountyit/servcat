@@ -14,6 +14,7 @@ use servcat_model::{
 };
 
 use crate::{
+    admin_ops,
     state::AppState,
     web::{
         layout::Layout,
@@ -117,15 +118,15 @@ async fn create(
         }
     };
 
-    workflow_definitions::create(
+    admin_ops::create_workflow(
         &state.pool,
+        &user,
         &NewWorkflowDefinition {
             name: form.name,
             graph,
             field_mapping,
             target_system,
         },
-        user.id,
     )
     .await?;
 
@@ -163,7 +164,7 @@ async fn publish(
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    workflow_definitions::set_published(&state.pool, id, true).await?;
+    admin_ops::set_workflow_published(&state.pool, &user, id, true).await?;
     Ok(Redirect::to("/admin/workflows").into_response())
 }
 
@@ -173,6 +174,6 @@ async fn unpublish(
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    workflow_definitions::set_published(&state.pool, id, false).await?;
+    admin_ops::set_workflow_published(&state.pool, &user, id, false).await?;
     Ok(Redirect::to("/admin/workflows").into_response())
 }

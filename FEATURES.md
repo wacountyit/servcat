@@ -9,6 +9,7 @@ installing it, see [README.md](README.md); for how it's built,
 - [Self-help checklists](#self-help-checklists)
 - [Roles, departments, and approval chains](#roles-departments-and-approval-chains)
 - [Ticket dispatch](#ticket-dispatch)
+- [Audit log](#audit-log)
 - [Signing in](#signing-in)
 - [Organization branding](#organization-branding)
 - [Known limitations](#known-limitations)
@@ -40,7 +41,7 @@ Pages, by role:
   `/admin/workflows`, `/admin/dispatch`, `/admin/settings`,
   `/admin/audit-log`): user/
   department/catalog management, org branding/signup toggle, workflow
-  definitions, and a paginated, read-only view of `audit_log`.
+  definitions, and the audit log.
   `/admin/catalog/{id}/checklist` sets an item's kind, edits its self-help
   checklist and bypass options, and shows its deflection report.
   `/admin/workflows`'s "Create a workflow definition" section is a
@@ -146,6 +147,34 @@ Starter-catalog workflows come without a target system, because ServCat
 can't know your Jira project or GLPI entity. Until one is set, the first
 request for each will appear on the Dispatch page as failed; set the target
 and mapping there and tick "Also save these changes to the workflow".
+
+## Audit log
+
+`/admin/audit-log` answers who changed something, who approved a request,
+and who signed in from where. Entries are never edited or deleted by
+ServCat.
+
+- **Admin changes**: users and roles, departments, services, approval
+  chains, workflows, organization and routing settings, approver groups,
+  and ticket re-sends. Edits show each field before and after; saving a
+  form without changing anything records nothing. Self-help checklist edits
+  record that the list changed and its new version, not the wording.
+- **Decisions**: every approval, rejection (with its reason) and expiry,
+  listed against the request.
+- **Sign-ins**: successful and failed, password and SSO, plus password
+  resets and self-registration.
+- **Tickets**: each one delivered or given up on. Retries in between only
+  go to the server log.
+
+Filter by person, action (or a whole group, like `approval.*`), type, ID or
+date; dates are whole days in the organization's timezone. Clicking what an
+entry changed shows everything else recorded about it. "Download as CSV"
+exports whatever the filters match, and is itself recorded.
+
+Each sign-in stores `ip`, the address that connected, and `forwarded_for`,
+what your reverse proxy said the visitor's address was. Behind a proxy,
+`ip` is the proxy, so read `forwarded_for`. Anyone who can reach ServCat
+without going through the proxy can put anything in `forwarded_for`.
 
 ## Signing in
 

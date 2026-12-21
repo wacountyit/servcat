@@ -68,9 +68,11 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   records-retention policy to `workflow_instances` and `audit_log`
   yourselves.
 - `audit_log` is append-only at the application layer (nothing updates or
-  deletes rows in it), readable at `/admin/audit-log` (admin-only). Only
-  user create/update/deactivate is recorded today -- catalog/workflow
-  changes and approval decisions aren't wired up to it yet. It has no
+  deletes rows in it), readable at `/admin/audit-log` (admin-only). It
+  covers admin changes, approval decisions, sign-ins and ticket outcomes
+  (see [FEATURES.md](FEATURES.md#audit-log)). Passwords are never recorded;
+  names, email addresses, IP addresses and approval comments are, so your
+  retention policy should cover it. It has no
   additional tamper-evidence (e.g. hash chaining); treat database-level
   access controls and backups as your actual protection against a
   compromised admin account editing history directly.
@@ -108,17 +110,14 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 - No rate limiting on `POST /auth/login` or `POST /auth/register`. Put a
   reverse proxy or WAF rate limit in front of both if this is reachable
   from an untrusted network -- see the production hardening checklist
-  below for concrete options.
+  below for concrete options. Each failed sign-in also adds an `audit_log`
+  row, so an unthrottled attack grows that table.
 - `ApprovalNotifier` emails the approver via SMTP when configured
   (`SMTP_HOST`/`SMTP_FROM_ADDRESS`), otherwise falls back to logging only.
   Either way, nothing in the approval flow depends on a notification
   actually reaching anyone -- a missed or bounced email doesn't block an
   approver from acting via the in-app `/approvals` inbox, but there's also
   no delivery/bounce tracking to audit approver awareness against.
-- `audit_log` only records user create/update/deactivate today; catalog/
-  workflow authoring changes and approval decisions aren't recorded, so
-  `/admin/audit-log` can't yet answer "who approved/rejected this" or
-  "who changed this workflow" -- only "who touched this user account."
 - The SSO pending-login and one-time handoff-code state is in-process
   memory, not shared storage. This is fine for the single-`app`-replica
   topology this repo ships (`docker-compose.yml`), but would need to move

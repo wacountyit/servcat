@@ -11,7 +11,7 @@ use servcat_model::{
 };
 use uuid::Uuid;
 
-use crate::{auth::AuthUser, error::ApiError, state::AppState, uploads};
+use crate::{admin_ops, auth::AuthUser, error::ApiError, state::AppState, uploads};
 
 const MAX_LOGO_UPLOAD_BYTES: usize = 6 * 1024 * 1024;
 
@@ -42,7 +42,7 @@ async fn create(
 ) -> Result<Json<Department>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
     Ok(Json(
-        departments::create(&state.pool, &new_department).await?,
+        admin_ops::create_department(&state.pool, &auth_user.0, &new_department).await?,
     ))
 }
 
@@ -53,10 +53,9 @@ async fn update(
     Json(patch): Json<UpdateDepartment>,
 ) -> Result<Json<Department>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    let updated = departments::update(&state.pool, id, &patch)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
-    Ok(Json(updated))
+    Ok(Json(
+        admin_ops::update_department(&state.pool, &auth_user.0, id, &patch).await?,
+    ))
 }
 
 async fn delete(
@@ -65,8 +64,7 @@ async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<(), ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    departments::delete(&state.pool, id).await?;
-    Ok(())
+    admin_ops::delete_department(&state.pool, &auth_user.0, id).await
 }
 
 async fn upload_logo(
@@ -82,9 +80,7 @@ async fn upload_logo(
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| ApiError::BadRequest("Content-Type header is required".into()))?;
 
-    let current = departments::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
+    let current = admin_ops::department(&state.pool, id).await?;
     let logo_url = uploads::save_logo(
         &state.uploads_dir,
         "departments",
@@ -95,10 +91,10 @@ async fn upload_logo(
     )
     .await?;
 
-    let updated = departments::set_logo_url(&state.pool, id, Some(&logo_url))
-        .await?
-        .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
-    Ok(Json(updated))
+    Ok(Json(
+        admin_ops::set_department_logo(&state.pool, &auth_user.0, &current, Some(&logo_url))
+            .await?,
+    ))
 }
 
 async fn remove_logo(
@@ -107,15 +103,12 @@ async fn remove_logo(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Department>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    let current = departments::get_by_id(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
+    let current = admin_ops::department(&state.pool, id).await?;
     uploads::delete_logo(&state.uploads_dir, current.logo_url.as_deref()).await;
 
-    let updated = departments::set_logo_url(&state.pool, id, None)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("department not found".into()))?;
-    Ok(Json(updated))
+    Ok(Json(
+        admin_ops::set_department_logo(&state.pool, &auth_user.0, &current, None).await?,
+    ))
 }
 
 /// Replaces the department's head/delegate assignment (see

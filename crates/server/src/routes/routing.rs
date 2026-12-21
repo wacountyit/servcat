@@ -71,7 +71,7 @@ async fn create_group(
     routing_admin::audit_group_change(
         &state.pool,
         &auth_user.0,
-        group.id,
+        &group,
         "approver_group.create",
         None,
     )
@@ -92,7 +92,7 @@ async fn set_members(
     Json(members): Json<Members>,
 ) -> Result<Json<Vec<Uuid>>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
-    approver_groups::get_by_id(&state.pool, id)
+    let group = approver_groups::get_by_id(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::NotFound("approver group not found".into()))?;
     let current = approver_groups::members(&state.pool, id).await?;
@@ -101,7 +101,7 @@ async fn set_members(
         routing_admin::audit_group_change(
             &state.pool,
             &auth_user.0,
-            id,
+            &group,
             "approver_group.member.remove",
             Some(*user_id),
         )
@@ -115,7 +115,7 @@ async fn set_members(
         routing_admin::audit_group_change(
             &state.pool,
             &auth_user.0,
-            id,
+            &group,
             "approver_group.member.add",
             Some(*user_id),
         )
@@ -143,7 +143,13 @@ async fn delete_group(
         )));
     }
     approver_groups::delete(&state.pool, id).await?;
-    routing_admin::audit_group_change(&state.pool, &auth_user.0, id, "approver_group.delete", None)
-        .await?;
+    routing_admin::audit_group_change(
+        &state.pool,
+        &auth_user.0,
+        &group,
+        "approver_group.delete",
+        None,
+    )
+    .await?;
     Ok(())
 }

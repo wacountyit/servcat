@@ -174,7 +174,7 @@ pub async fn submit(
     .await
 }
 
-async fn inbox(app: &TestApp, token: &str) -> Vec<JsonValue> {
+pub async fn inbox(app: &TestApp, token: &str) -> Vec<JsonValue> {
     let (status, body) = app
         .request(Method::GET, "/api/approvals", token, None)
         .await;
@@ -182,7 +182,7 @@ async fn inbox(app: &TestApp, token: &str) -> Vec<JsonValue> {
     body.as_array().unwrap().clone()
 }
 
-async fn decide(
+pub async fn decide(
     app: &TestApp,
     approval_id: &str,
     token: &str,

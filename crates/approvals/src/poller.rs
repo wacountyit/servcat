@@ -54,6 +54,7 @@ async fn poll_once(
         // raced the poller and decided it first, `flipped` is false and we
         // must not also resume the instance down the timeout path.
         if flipped {
+            crate::service::record_outcome(pool, "approval.expire", &approval, None, None).await;
             handler.handle_expired(approval).await;
         }
     }

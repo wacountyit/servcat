@@ -6,14 +6,15 @@
 use serde::Serialize;
 use servcat_db::{
     Pool,
-    repositories::{approver_groups, audit, departments, org_settings, users},
+    repositories::{approver_groups, departments, org_settings, users},
 };
-use servcat_model::{
-    ApproverGroup, NewAuditLogEntry, OrgSettings, RoutingSettings, User, UserProfile,
-};
+use servcat_model::{ApproverGroup, OrgSettings, RoutingSettings, User, UserProfile};
 use uuid::Uuid;
 
-use crate::error::ApiError;
+use crate::{
+    audit_trail::{self, Entity},
+    error::ApiError,
+};
 
 /// Groups every install has, so the `finance`/`security`/`data_owner` step
 /// types always point somewhere an admin can add members to. Created at
@@ -124,23 +125,10 @@ pub async fn update_settings(
             "that fallback group doesn't exist".into(),
         ));
     }
+    let before = org_settings::get(pool).await?;
     let settings = org_settings::update_routing(pool, routing).await?;
-    audit::record(
-        pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor.id),
-            action: "settings.routing.update".into(),
-            entity_type: "org_settings".into(),
-            entity_id: None,
-            metadata_json: Some(serde_json::json!({
-                "fallback_approver_group_id": routing.fallback_approver_group_id,
-                "head_self_escalation": routing.head_self_escalation,
-                "approval_reminder_days": routing.approval_reminder_days,
-                "escalate_to_delegate": routing.escalate_to_delegate,
-            })),
-        },
-    )
-    .await?;
+    crate::admin_ops::settings_changed(pool, actor, "settings.routing.update", &before, &settings)
+        .await?;
     Ok(settings)
 }
 
@@ -184,20 +172,20 @@ pub fn validate_group_name(name: &str) -> Result<(), ApiError> {
 pub async fn audit_group_change(
     pool: &Pool,
     actor: &User,
-    group_id: Uuid,
+    group: &ApproverGroup,
     action: &str,
     user_id: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    audit::record(
+    let metadata = match user_id {
+        Some(id) => serde_json::json!({ "user_id": id }),
+        None => serde_json::json!({}),
+    };
+    audit_trail::record(
         pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor.id),
-            action: action.into(),
-            entity_type: "approver_group".into(),
-            entity_id: Some(group_id.to_string()),
-            metadata_json: user_id.map(|id| serde_json::json!({ "user_id": id })),
-        },
+        Some(actor.id),
+        action,
+        Entity::new("approver_group", group.id, &group.name),
+        metadata,
     )
-    .await?;
-    Ok(())
+    .await
 }

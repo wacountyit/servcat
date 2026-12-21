@@ -220,9 +220,9 @@ async fn set_kind(
         .kind
         .parse()
         .map_err(|e: String| WebError(ApiError::BadRequest(e)))?;
-    let before = load_item(&state, id).await?;
-    let after = catalog::update(
+    crate::admin_ops::update_item(
         &state.pool,
+        &user,
         id,
         &UpdateServiceCatalogItem {
             name: None,
@@ -239,11 +239,7 @@ async fn set_kind(
             is_active: None,
         },
     )
-    .await?
-    .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
-    if before.kind != after.kind {
-        self_help::record_kind_change(&state.pool, user.id, &before, &after).await?;
-    }
+    .await?;
     Ok(back(id, "kind"))
 }
 

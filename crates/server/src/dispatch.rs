@@ -10,12 +10,13 @@
 use std::time::{Duration, Instant};
 
 use servcat_connectors::{ConnectorError, DispatchResult};
-use servcat_db::repositories::{catalog, instances, tickets, users};
+use servcat_db::repositories::{audit, catalog, instances, tickets, users};
 use servcat_model::{NewAuditLogEntry, Role, Ticket, User, WorkflowDefinition};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::{
+    audit_trail::{self, Entity},
     error::ApiError,
     orchestrator::{self, Deps},
     state::AppState,
@@ -127,6 +128,18 @@ async fn attempt(state: &AppState, id: Uuid) -> Result<(), ApiError> {
             )
             .await?;
             tracing::info!(ticket_id = %ticket.id, external_id = %sent.external_ticket_id, attempts = ticket.attempts, "ticket delivered");
+            record_outcome(
+                &state.pool,
+                "ticket.sent",
+                ticket.id,
+                serde_json::json!({
+                    "request_id": ticket.workflow_instance_id,
+                    "target_system": ticket.target_system,
+                    "external_id": sent.external_ticket_id,
+                    "attempts": ticket.attempts,
+                }),
+            )
+            .await;
             // The ticket is safely out; if this fails, `recover` retries it.
             let deps = Deps::from_state(state);
             if let Err(err) =
@@ -150,10 +163,42 @@ async fn attempt(state: &AppState, id: Uuid) -> Result<(), ApiError> {
                 .await?;
             } else {
                 tickets::mark_failed(&state.pool, &ticket, &error, failure.maybe_delivered).await?;
+                record_outcome(
+                    &state.pool,
+                    "ticket.failed",
+                    ticket.id,
+                    serde_json::json!({
+                        "request_id": ticket.workflow_instance_id,
+                        "target_system": ticket.target_system,
+                        "error": error,
+                        "attempts": ticket.attempts,
+                    }),
+                )
+                .await;
             }
         }
     }
     Ok(())
+}
+
+/// How a ticket ended up. Individual retries aren't audited, only logged.
+pub async fn record_outcome(
+    pool: &servcat_db::Pool,
+    action: &str,
+    ticket_id: Uuid,
+    metadata: serde_json::Value,
+) {
+    audit::record_or_log(
+        pool,
+        &NewAuditLogEntry {
+            actor_user_id: None,
+            action: action.into(),
+            entity_type: "ticket".into(),
+            entity_id: Some(ticket_id.to_string()),
+            metadata_json: Some(metadata),
+        },
+    )
+    .await;
 }
 
 struct Failure {
@@ -295,20 +340,17 @@ pub async fn resend(
             "this ticket is no longer failed; someone else may have re-sent it".into(),
         ));
     }
-    servcat_db::repositories::audit::record(
+    audit_trail::record(
         &state.pool,
-        &NewAuditLogEntry {
-            actor_user_id: Some(actor.id),
-            action: "ticket.resend".into(),
-            entity_type: "ticket".into(),
-            entity_id: Some(ticket.id.to_string()),
-            metadata_json: Some(serde_json::json!({
-                "request_id": ticket.workflow_instance_id,
-                "target_system": target,
-                "previous_error": ticket.last_error,
-                "skipped_duplicate_check": skip_check && ticket.maybe_delivered,
-            })),
-        },
+        Some(actor.id),
+        "ticket.resend",
+        Entity::new("ticket", ticket.id, &describe_request(state, ticket).await?),
+        serde_json::json!({
+            "request_id": ticket.workflow_instance_id,
+            "target_system": target,
+            "previous_error": ticket.last_error,
+            "skipped_duplicate_check": skip_check && ticket.maybe_delivered,
+        }),
     )
     .await?;
     state.dispatch_wake.notify_one();

@@ -227,13 +227,19 @@ async fn a_role_change_applies_to_the_very_next_request_and_is_audited() {
         StatusCode::OK
     );
 
-    let actions: Vec<(String, serde_json::Value)> = audit::list(app.pool(), 0, 50)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.entity_id.as_deref() == Some(&user.id.to_string()))
-        .map(|e| (e.action, e.metadata_json.unwrap_or_default()))
-        .collect();
+    let actions: Vec<(String, serde_json::Value)> =
+        audit::list(app.pool(), &Default::default(), 0, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.entity_id.as_deref() == Some(&user.id.to_string()))
+            .map(|e| {
+                (
+                    e.action,
+                    json!({ "role": e.metadata_json.unwrap_or_default()["role"] }),
+                )
+            })
+            .collect();
     assert!(actions.contains(&("user.role.grant".into(), json!({ "role": "admin" }))));
     assert!(actions.contains(&("user.role.grant".into(), json!({ "role": "approver" }))));
 

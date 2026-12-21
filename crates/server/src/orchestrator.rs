@@ -573,9 +573,10 @@ async fn queue_ticket(
     if let Err(error) = &prepared {
         tracing::error!(%instance_id, workflow_definition_id = %definition.id, %error, "ticket could not be prepared");
     }
+    let ticket_id = Uuid::new_v4();
     let queued = tickets_repo::queue(
         deps.pool,
-        Uuid::new_v4(),
+        ticket_id,
         instance_id,
         step_id,
         &JsonValue::Object(answers.clone()),
@@ -587,6 +588,15 @@ async fn queue_ticket(
     .await?;
     if queued {
         deps.dispatch_wake.notify_one();
+        if let Err(error) = &prepared {
+            crate::dispatch::record_outcome(
+                deps.pool,
+                "ticket.failed",
+                ticket_id,
+                serde_json::json!({ "request_id": instance_id, "error": error }),
+            )
+            .await;
+        }
     }
     current(deps, instance_id).await
 }
