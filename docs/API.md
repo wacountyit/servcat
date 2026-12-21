@@ -11,10 +11,10 @@ via a session cookie instead, and isn't listed here.
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/health` | none | liveness check |
-| GET | `/api/config` | none | org name, seal, `allow_local_signup`, `sso_enabled` |
+| GET | `/api/config` | none | org name, seal, `allow_local_signup`, `sso_enabled`, `sso_only` |
 | GET | `/uploads/{*path}` | none | serves uploaded org/department seals (never `intake/` attachments) |
 | POST | `/api/auth/login` | none | local email/password login; `429` with `Retry-After` after too many failures |
-| POST | `/api/auth/register` | none | local self-registration, 403 unless `allow_local_signup` |
+| POST | `/api/auth/register` | none | local self-registration, 403 unless `allow_local_signup`, or if `sso_only` |
 | POST | `/api/auth/refresh` | none | rotate a refresh token for a new access/refresh pair (the old one works for another 60 seconds) |
 | POST | `/api/auth/logout` | none | revoke a refresh token |
 | POST | `/api/auth/password-reset/request` | none | email a reset link if `email` has a local-password account; 404 if no `Mailer` is configured |
@@ -25,7 +25,7 @@ via a session cookie instead, and isn't listed here.
 | GET | `/api/users/me` | user | current user's profile |
 | GET | `/api/users` | admin | list users |
 | POST | `/api/users` | admin | create a user (local or pre-provisioned for SSO) |
-| PATCH | `/api/users/{id}` | admin | update a user; `roles` replaces their role set (legacy single `role` still accepted) |
+| PATCH | `/api/users/{id}` | admin | update a user; `roles` replaces their role set (legacy single `role` still accepted); `break_glass` marks an emergency account |
 | POST | `/api/users/{id}/deactivate` | admin | deactivate a user and revoke their sessions |
 | GET | `/api/departments` | user | list departments |
 | POST | `/api/departments` | admin | create a department |
@@ -33,7 +33,7 @@ via a session cookie instead, and isn't listed here.
 | DELETE | `/api/departments/{id}` | admin | delete a department |
 | POST | `/api/departments/{id}/logo` | admin | upload a department seal (raw image bytes) |
 | DELETE | `/api/departments/{id}/logo` | admin | remove a department seal |
-| PATCH | `/api/admin/settings` | admin | update org name / `allow_local_signup` |
+| PATCH | `/api/admin/settings` | admin | update org name, `allow_local_signup`, `sso_only`, `timezone` |
 | POST | `/api/admin/settings/logo` | admin | upload the org-wide seal |
 | DELETE | `/api/admin/settings/logo` | admin | remove the org-wide seal |
 | GET/POST | `/api/catalog` | user/admin | list or create catalog items |
@@ -61,6 +61,7 @@ via a session cookie instead, and isn't listed here.
 | GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
 | PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
 | GET | `/api/audit-log` | admin | paginated audit trail, newest first (`?page=`, `?page_size=`; filters `actor` (user id or `system`), `action` (exact, or `approval.*`), `entity_type`, `entity_id`, `from`, `to` as `YYYY-MM-DD`) |
+| GET | `/api/audit-log/check` | admin | check for tampering: `problem_count`, `problems`, and the `latest` entry's `seq` and `hash` |
 
 Answering the last question, or approving the last step, returns as soon as
 the ticket is queued: the instance comes back as `submitting`, not

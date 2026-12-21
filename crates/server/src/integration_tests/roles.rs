@@ -24,6 +24,7 @@ fn admin_api_routes(id: &str) -> Vec<(Method, String, Option<serde_json::Value>)
         (Method::PATCH, format!("/api/users/{id}"), Some(json!({}))),
         (Method::POST, format!("/api/users/{id}/deactivate"), None),
         (Method::GET, "/api/audit-log".into(), None),
+        (Method::GET, "/api/audit-log/check".into(), None),
         (Method::GET, "/api/admin/routing-issues".into(), None),
         (
             Method::PUT,
@@ -77,6 +78,7 @@ const ADMIN_PAGES: &[&str] = &[
     "/admin/workflows",
     "/admin/settings",
     "/admin/audit-log",
+    "/admin/audit-log/check",
 ];
 
 #[tokio::test]

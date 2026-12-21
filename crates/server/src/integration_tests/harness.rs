@@ -105,6 +105,9 @@ impl TestApp {
             .await
             .expect("create test database");
 
+        servcat_db::repositories::audit_chain::set_key(
+            "integration-test-audit-key-integration-test",
+        );
         let pool = servcat_db::connect_and_migrate(&format!("{server_url}/{db_name}"))
             .await
             .expect("migrate test database");
@@ -121,6 +124,7 @@ impl TestApp {
             database_url: String::new(),
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             jwt_signing_secret: "integration-test-secret-integration-test-secret".into(),
+            audit_log_key: "integration-test-audit-key-integration-test".into(),
             access_token_ttl: std::time::Duration::from_secs(900),
             refresh_token_ttl: std::time::Duration::from_secs(3600),
             cors_allowed_origins: vec![],
@@ -158,6 +162,7 @@ impl TestApp {
             notifier: notifications.clone(),
             mailer: None,
             uploads_dir,
+            audit_watch: Default::default(),
             sso: None,
             config: Arc::new(config),
         };

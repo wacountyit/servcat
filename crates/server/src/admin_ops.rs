@@ -5,7 +5,7 @@
 use serde_json::json;
 use servcat_db::{
     Pool,
-    repositories::{catalog, departments, org_settings, workflow_definitions},
+    repositories::{catalog, departments, org_settings, users, workflow_definitions},
 };
 use servcat_model::{
     Department, NewDepartment, NewServiceCatalogItem, NewWorkflowDefinition, OrgSettings,
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::{
     audit_trail::{self, Entity},
     error::ApiError,
+    state::AppState,
 };
 
 const ITEM: &str = "service_catalog_item";
@@ -233,13 +234,34 @@ pub async fn delete_department(pool: &Pool, actor: &User, id: Uuid) -> Result<()
     .await
 }
 
+/// Requiring single sign-on needs a way back in for when it's down.
 pub async fn update_settings(
-    pool: &Pool,
+    state: &AppState,
     actor: &User,
     patch: &UpdateOrgSettings,
 ) -> Result<OrgSettings, ApiError> {
+    let pool = &state.pool;
     let before = org_settings::get(pool).await?;
+    let requiring_sso = patch.sso_only == Some(true) && !before.sso_only;
+    if requiring_sso {
+        if state.sso.is_none() {
+            return Err(ApiError::BadRequest(
+                "set up single sign-on before requiring it".into(),
+            ));
+        }
+        if users::count_emergency_admins(pool).await? == 0 {
+            return Err(ApiError::Conflict(
+                "first mark an admin account that has a password as an emergency account, on \
+                 the Users page -- otherwise nobody could get in if Microsoft sign-in stopped \
+                 working"
+                    .into(),
+            ));
+        }
+    }
     let after = org_settings::update(pool, patch).await?;
+    if requiring_sso {
+        crate::auth::revoke_sessions_requiring_sso(pool).await?;
+    }
     settings_changed(pool, actor, "settings.update", &before, &after).await?;
     Ok(after)
 }

@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::{departments, users};
+use servcat_db::repositories::{departments, org_settings, users};
 use servcat_model::{Department, NewUser, Role, UpdateUser, User};
 use uuid::Uuid;
 
@@ -47,6 +47,9 @@ struct UserRow {
     department_id: String,
     manager_user_id: String,
     is_active: bool,
+    break_glass: bool,
+    /// Only an account with a password can be an emergency account.
+    has_password: bool,
 }
 
 struct Choice {
@@ -64,6 +67,8 @@ struct UsersTemplate {
     managers: Vec<Choice>,
     new_user_roles: Vec<RoleCheckbox>,
     current_user_id: Uuid,
+    /// Nobody needs a password if single sign-on is required.
+    password_optional: bool,
     error: Option<String>,
 }
 
@@ -109,6 +114,8 @@ async fn render(
             department_id: u.department_id.map(|d| d.to_string()).unwrap_or_default(),
             manager_user_id: u.manager_user_id.map(|m| m.to_string()).unwrap_or_default(),
             is_active: u.is_active,
+            break_glass: u.break_glass,
+            has_password: u.password_hash.is_some(),
         })
         .collect();
     let departments = departments::list(&state.pool)
@@ -134,6 +141,7 @@ async fn render(
             managers,
             new_user_roles: role_checkboxes(None),
             current_user_id: user.id,
+            password_optional: org_settings::get(&state.pool).await?.sso_only,
             error,
         }),
     )
@@ -178,7 +186,8 @@ async fn create(
     let values = form_values(&body);
     let roles = roles_in(&values)?;
     let password = first(&values, "password");
-    if password.chars().count() < 12 {
+    let without_password = password.is_empty() && org_settings::get(&state.pool).await?.sso_only;
+    if !without_password && password.chars().count() < 12 {
         return render(
             &state,
             &user,
@@ -186,7 +195,9 @@ async fn create(
         )
         .await;
     }
-    let password_hash = hash_password(password)?;
+    let password_hash = (!without_password)
+        .then(|| hash_password(password))
+        .transpose()?;
 
     let created = users::create(
         &state.pool,
@@ -200,7 +211,7 @@ async fn create(
             roles: roles.granted().to_vec(),
             role: None,
         },
-        Some(&password_hash),
+        password_hash.as_deref(),
     )
     .await?;
 
@@ -237,6 +248,8 @@ async fn update(
         // keeps whatever roles the user already had.
         if values.iter().any(|(k, _)| k == "roles_submitted") {
             user_admin::set_roles(&state.pool, &user, id, &roles_in(&values)?).await?;
+            let break_glass = first(&values, "break_glass") == "true";
+            user_admin::set_break_glass(&state.pool, &user, id, break_glass).await?;
         }
         Ok::<_, ApiError>(())
     }

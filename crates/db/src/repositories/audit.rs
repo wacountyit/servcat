@@ -2,25 +2,15 @@ use servcat_model::{AuditActor, AuditFilter, AuditLogEntry, NewAuditLogEntry, Ti
 use sqlx::{MySql, QueryBuilder};
 use uuid::Uuid;
 
+use super::audit_chain;
 use crate::{DbError, Pool};
 
 const SELECT: &str = "SELECT id, actor_user_id, action, entity_type, entity_id, metadata_json, \
-     created_at FROM audit_log";
+     created_at, seq, hash FROM audit_log";
 
+/// Appends an entry to the chain (see `audit_chain`).
 pub async fn record(pool: &Pool, entry: &NewAuditLogEntry) -> Result<(), DbError> {
-    sqlx::query(
-        "INSERT INTO audit_log (id, actor_user_id, action, entity_type, entity_id, metadata_json) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(entry.actor_user_id)
-    .bind(&entry.action)
-    .bind(&entry.entity_type)
-    .bind(&entry.entity_id)
-    .bind(&entry.metadata_json)
-    .execute(pool)
-    .await?;
-    Ok(())
+    audit_chain::append(pool, entry).await
 }
 
 /// For events recorded partway through moving a request along: failing

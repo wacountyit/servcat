@@ -146,6 +146,8 @@ pub struct User {
     #[sqlx(try_from = "Option<String>")]
     pub roles: RoleSet,
     pub is_active: bool,
+    /// May sign in with a password even when `OrgSettings::sso_only` is on.
+    pub break_glass: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -157,6 +159,12 @@ impl User {
 
     pub fn has_any_role(&self, roles: &[Role]) -> bool {
         self.roles.has_any(roles)
+    }
+
+    /// Whether this account could get in and run ServCat with single
+    /// sign-on required but not working.
+    pub fn is_emergency_admin(&self) -> bool {
+        self.is_active && self.break_glass && self.password_hash.is_some() && self.is_admin()
     }
 
     pub fn is_admin(&self) -> bool {
@@ -183,6 +191,7 @@ pub struct UserProfile {
     pub role: Role,
     pub roles: Vec<Role>,
     pub is_active: bool,
+    pub break_glass: bool,
 }
 
 impl From<User> for UserProfile {
@@ -196,6 +205,7 @@ impl From<User> for UserProfile {
             role: u.roles.primary(),
             roles: u.roles.granted().to_vec(),
             is_active: u.is_active,
+            break_glass: u.break_glass,
         }
     }
 }
@@ -238,6 +248,7 @@ pub struct UpdateUser {
     #[serde(default)]
     pub role: Option<Role>,
     pub is_active: Option<bool>,
+    pub break_glass: Option<bool>,
 }
 
 impl UpdateUser {

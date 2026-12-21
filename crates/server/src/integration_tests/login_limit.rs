@@ -229,6 +229,17 @@ async fn the_login_page_says_how_long_and_a_password_reset_lifts_it() {
     for _ in 0..4 {
         assert_eq!(post("wrong").await, "/login?error=1&next=/requests");
     }
+    for (uri, message) in [
+        (
+            "/login?error=1&next=/requests",
+            "Incorrect email or password",
+        ),
+        ("/login?reset=1", "Your password has been changed"),
+    ] {
+        let page = web(&app, Method::GET, uri, "", None, vec![]).await;
+        assert_eq!(page.status, StatusCode::OK, "{uri}: {}", page.body);
+        assert!(page.body.contains(message), "{uri}");
+    }
     post("wrong").await;
     let location = post(PASSWORD).await;
     assert_eq!(location, "/login?wait=1&next=/requests");

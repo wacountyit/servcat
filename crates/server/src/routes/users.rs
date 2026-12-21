@@ -4,7 +4,7 @@ use axum::{
     routing::{get, patch, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::users;
+use servcat_db::repositories::{org_settings, users};
 use servcat_model::{NewUser, Role, UpdateUser, UserProfile};
 use uuid::Uuid;
 
@@ -50,7 +50,10 @@ async fn create_user(
 ) -> Result<Json<UserProfile>, ApiError> {
     auth_user.require_role(&[Role::Admin])?;
 
-    if new_user.password.is_none() && new_user.external_idp_subject.is_none() {
+    if new_user.password.is_none()
+        && new_user.external_idp_subject.is_none()
+        && !org_settings::get(&state.pool).await?.sso_only
+    {
         return Err(ApiError::BadRequest(
             "a new user needs either a password or an external_idp_subject".into(),
         ));
@@ -80,6 +83,9 @@ async fn update_user(
     }
     if let Some(roles) = patch.requested_roles() {
         user_admin::set_roles(&state.pool, &auth_user.0, id, &roles).await?;
+    }
+    if let Some(break_glass) = patch.break_glass {
+        user_admin::set_break_glass(&state.pool, &auth_user.0, id, break_glass).await?;
     }
     let before = users::get_by_id(&state.pool, id)
         .await?

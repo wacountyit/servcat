@@ -17,6 +17,16 @@
       <input type="checkbox" name="allow_local_signup" value="true" {% if allow_local_signup %}checked{% endif %} style="width:auto;">
       Allow local email/password self-registration
     </label>
+    <label style="flex-direction: row; align-items: center; gap: 8px;">
+      <input type="checkbox" name="sso_only" value="true" {% if sso_only %}checked{% endif %} {% if !sso_only_available %}disabled{% endif %} style="width:auto;">
+      Require Microsoft sign-in (no passwords)
+    </label>
+    <p class="hint">
+      Passwords then only work for accounts marked as emergency accounts on the
+      <a href="/admin/users">Users</a> page, and self-registration is off.
+      Turning this on signs everyone else out, usually within 15 minutes, so
+      check that you can sign in with Microsoft first.
+    </p>
     <label>
       Timezone
       <select name="timezone" required>

@@ -74,10 +74,12 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   covers admin changes, approval decisions, sign-ins and ticket outcomes
   (see [FEATURES.md](FEATURES.md#audit-log)). Passwords are never recorded;
   names, email addresses, IP addresses and approval comments are, so your
-  retention policy should cover it. It has no
-  additional tamper-evidence (e.g. hash chaining); treat database-level
-  access controls and backups as your actual protection against a
-  compromised admin account editing history directly.
+  retention policy should cover it.
+- Changes made to `audit_log` directly in the database are detected, not
+  prevented (see [FEATURES.md](FEATURES.md#audit-log)). The key is in the
+  server's environment, not the database, so someone who has both (root on
+  the host, say) can rewrite history undetected. Copying the check's
+  fingerprint, or the server log, to another machine closes that gap.
 
 **Browser hardening**
 
@@ -131,8 +133,13 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Work through this before exposing a deployment beyond your own machine:
 
-- [ ] Rotate or disable the bootstrap admin account once real admin
-      accounts (local or SSO) exist.
+- [ ] Deactivate the bootstrap admin account, or change its password, once
+      real admin accounts exist. Admin pages show a reminder until then.
+- [ ] With SSO working, turn on "Require Microsoft sign-in" at
+      `/admin/settings`. Keep one emergency admin account with a long
+      password stored offline; it has no MFA.
+- [ ] If you replace `JWT_SIGNING_SECRET`, set `AUDIT_LOG_KEY` to the old
+      value at the same time.
 - [ ] Terminate TLS in front of this app (Caddy via `install.sh`, or your
       own reverse proxy) before it's reachable outside `localhost`.
       Required for Entra ID's redirect URI regardless.

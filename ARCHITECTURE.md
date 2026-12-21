@@ -96,6 +96,8 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0018_audit_search` | (alters `audit_log`) | sub-second timestamps, and an index for filtering by action |
 | `0019_login_limits` | `login_limits` | recent failed sign-in counts, under hashed keys |
 | `0020_session_rotation` | (alters `sessions`) | when a refresh token was exchanged, for its short grace period |
+| `0021_sso_only` | (alters `org_settings`, `users`) | requiring single sign-on, emergency accounts, and which account still has its setup password |
+| `0022_audit_chain` | `audit_chain`; (alters `audit_log`) | each entry's number and keyed hash; `audit_chain` is one row naming the latest, locked while adding one |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.

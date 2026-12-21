@@ -1,9 +1,15 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use servcat_approvals::{ApprovalNotifier, Mailer};
 use servcat_db::Pool;
 
-use crate::{config::AppConfig, connector_registry::ConnectorRegistry, sso::SsoService};
+use crate::{
+    audit_check::AuditWatch, config::AppConfig, connector_registry::ConnectorRegistry,
+    sso::SsoService,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -20,6 +26,7 @@ pub struct AppState {
     /// an email nothing will ever deliver.
     pub mailer: Option<Arc<Mailer>>,
     pub uploads_dir: PathBuf,
+    pub audit_watch: Arc<Mutex<AuditWatch>>,
     /// `None` when Entra ID SSO env vars aren't configured -- `/auth/sso/*`
     /// routes then respond 404 instead of panicking.
     pub sso: Option<Arc<SsoService>>,

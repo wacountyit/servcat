@@ -7,6 +7,9 @@ pub struct AppConfig {
     pub database_url: String,
     pub bind_addr: SocketAddr,
     pub jwt_signing_secret: String,
+    /// What the audit log's hashes are keyed with. The JWT secret unless
+    /// `AUDIT_LOG_KEY` is set.
+    pub audit_log_key: String,
     pub access_token_ttl: Duration,
     pub refresh_token_ttl: Duration,
     pub cors_allowed_origins: Vec<String>,
@@ -118,6 +121,11 @@ impl AppConfig {
             anyhow::bail!("JWT_SIGNING_SECRET must be at least 32 characters");
         }
 
+        let audit_log_key = env_var("AUDIT_LOG_KEY").unwrap_or_else(|| jwt_signing_secret.clone());
+        if audit_log_key.len() < 32 {
+            anyhow::bail!("AUDIT_LOG_KEY must be at least 32 characters");
+        }
+
         let access_token_ttl = Duration::from_secs(
             env::var("JWT_ACCESS_TOKEN_TTL_SECONDS")
                 .ok()
@@ -225,6 +233,7 @@ impl AppConfig {
             database_url,
             bind_addr,
             jwt_signing_secret,
+            audit_log_key,
             access_token_ttl,
             refresh_token_ttl,
             cors_allowed_origins,

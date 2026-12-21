@@ -2087,8 +2087,12 @@ name = "servcat-db"
 version = "0.1.1"
 dependencies = [
  "chrono",
+ "hex",
+ "hmac",
+ "serde",
  "serde_json",
  "servcat-model",
+ "sha2",
  "sqlx",
  "thiserror",
  "tracing",

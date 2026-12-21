@@ -29,8 +29,9 @@ async fn public_config(State(state): State<AppState>) -> Result<Json<PublicConfi
     Ok(Json(PublicConfig {
         app_name: settings.app_name,
         logo_url: settings.logo_url,
-        allow_local_signup: settings.allow_local_signup,
+        allow_local_signup: settings.allow_local_signup && !settings.sso_only,
         sso_enabled: state.sso.is_some(),
+        sso_only: settings.sso_only,
     }))
 }
 
@@ -48,7 +49,7 @@ async fn update_settings(
         )));
     }
     Ok(Json(
-        admin_ops::update_settings(&state.pool, &auth_user.0, &patch).await?,
+        admin_ops::update_settings(&state, &auth_user.0, &patch).await?,
     ))
 }
 

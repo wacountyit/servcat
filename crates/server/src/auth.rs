@@ -9,7 +9,10 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use servcat_db::{Pool, repositories::users};
+use servcat_db::{
+    Pool,
+    repositories::{org_settings, users},
+};
 use servcat_model::{Role, User, UserProfile};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -59,6 +62,7 @@ pub async fn authenticate_local(
         Some(user) => match &user.password_hash {
             None => Some("no_local_password"),
             Some(hash) if !verify_password(password, hash)? => Some("wrong_password"),
+            Some(_) if !password_allowed(pool, user).await? => Some("sso_required"),
             Some(_) => None,
         },
     };
@@ -74,6 +78,12 @@ pub async fn authenticate_local(
             Err(attempt.failed(state, user.as_ref(), client).await?)
         }
     }
+}
+
+/// Whether `user` may use a password: always, unless the organization
+/// requires single sign-on.
+async fn password_allowed(pool: &Pool, user: &User) -> Result<bool, ApiError> {
+    Ok(user.break_glass || !org_settings::get(pool).await?.sso_only)
 }
 
 /// Finishes an SSO sign-in once its one-time handoff code has been redeemed.
@@ -251,6 +261,21 @@ pub async fn revoke_all_sessions(pool: &Pool, user_id: Uuid) -> Result<(), ApiEr
     Ok(())
 }
 
+/// Signs out everyone who may not use a password once single sign-on is
+/// required. How a session was started isn't recorded, so that includes
+/// people who used single sign-on all along.
+pub async fn revoke_sessions_requiring_sso(pool: &Pool) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE sessions JOIN users ON users.id = sessions.user_id \
+         SET sessions.revoked_at = CURRENT_TIMESTAMP \
+         WHERE sessions.revoked_at IS NULL AND NOT users.break_glass",
+    )
+    .execute(pool)
+    .await
+    .map_err(servcat_db::DbError::from)?;
+    Ok(())
+}
+
 const PASSWORD_RESET_TTL_MINUTES: i64 = 30;
 
 /// Creates a single-use password reset token for `user_id`, valid for
@@ -295,7 +320,7 @@ pub async fn send_password_reset_email(
     let Some(user) = users::get_by_email(pool, email).await? else {
         return Ok(());
     };
-    if !user.is_active || user.password_hash.is_none() {
+    if !user.is_active || user.password_hash.is_none() || !password_allowed(pool, &user).await? {
         return Ok(());
     }
 
@@ -374,13 +399,18 @@ pub async fn reset_password(
 ) -> Result<(), ApiError> {
     let pool = &state.pool;
     let user_id = redeem_password_reset_token(pool, raw_token).await?;
+    let user = users::get_by_id(pool, user_id)
+        .await?
+        .ok_or(ApiError::Internal)?;
+    if !password_allowed(pool, &user).await? {
+        return Err(ApiError::BadRequest(
+            "this account signs in with Microsoft, not a password".into(),
+        ));
+    }
     let password_hash = hash_password(new_password)?;
     users::set_password_hash(pool, user_id, &password_hash).await?;
     revoke_all_sessions(pool, user_id).await?;
     login_limit::clear_account(state, user_id, client).await?;
-    let user = users::get_by_id(pool, user_id)
-        .await?
-        .ok_or(ApiError::Internal)?;
     audit_trail::record(
         pool,
         Some(user.id),

@@ -44,6 +44,9 @@ guesses, and what lifts a block.
 They also cover the audit log (`audit.rs`): an entry for admin changes,
 decisions, sign-ins and ticket outcomes, plus filters and CSV export.
 
+They also cover requiring single sign-on (`sso_only.rs`) and noticing changes
+to the audit log (`audit_tamper.rs`).
+
 They also cover ticket dispatch (`dispatch.rs`): an outage losing and
 duplicating nothing on any connector, a ticket created despite an error, a
 crash mid-send, interrupted requests, and fixing and re-sending failures.
@@ -192,6 +195,16 @@ API; there is no frontend in this repo yet to click through.
       than erroring.
 - [ ] `GET /api/audit-log?page_size=99999` is clamped to the server's max
       page size rather than returning the whole table in one response.
+
+- [ ] On a test copy, change an entry in the database, then follow "a check"
+      on the audit log page: it names the entry, and other admin pages warn
+      about it.
+
+### Requiring Microsoft sign-in
+
+- [ ] Sign in with Microsoft as an admin *before* turning it on.
+- [ ] Mark an emergency admin, turn it on, and check that Microsoft sign-in
+      works, an ordinary password doesn't, and the emergency one does.
 
 ### Workflow lifecycle
 

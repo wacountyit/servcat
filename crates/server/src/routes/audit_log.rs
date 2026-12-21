@@ -4,10 +4,12 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use servcat_db::repositories::{audit, org_settings};
+use servcat_db::repositories::{audit, audit_chain::Report, org_settings};
 use servcat_model::{AuditLogEntry, Role};
 
-use crate::{audit_trail::AuditQuery, auth::AuthUser, error::ApiError, state::AppState};
+use crate::{
+    audit_check, audit_trail::AuditQuery, auth::AuthUser, error::ApiError, state::AppState,
+};
 
 /// Rows per page, and the hard cap on a caller-supplied `page_size` -- large
 /// enough for a human to page through comfortably, small enough that a
@@ -16,7 +18,9 @@ const DEFAULT_PAGE_SIZE: i64 = 50;
 const MAX_PAGE_SIZE: i64 = 200;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/audit-log", get(list_audit_log))
+    Router::new()
+        .route("/audit-log", get(list_audit_log))
+        .route("/audit-log/check", get(check_audit_log))
 }
 
 #[derive(Deserialize)]
@@ -58,4 +62,12 @@ async fn list_audit_log(
         page_size,
         total,
     }))
+}
+
+async fn check_audit_log(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<Report>, ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    Ok(Json(audit_check::run(&state).await?))
 }

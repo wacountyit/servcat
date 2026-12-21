@@ -171,6 +171,20 @@ date; dates are whole days in the organization's timezone. Clicking what an
 entry changed shows everything else recorded about it. "Download as CSV"
 exports whatever the filters match, and is itself recorded.
 
+**Tamper check.** Entries are numbered, and each is sealed with a keyed hash
+that includes the one before it. If someone edits, removes, inserts or
+reorders entries directly in the database, a check says which. It runs at
+startup and daily, or from the link on the audit log page; if it finds
+anything, every admin page says so and it goes in the server log. Entries
+from before the upgrade are sealed as they were found.
+
+- Removing the *oldest* entries is reported but isn't an alarm, so you can
+  apply a retention policy.
+- Cutting off the *newest* entries and covering it up can only be seen by
+  comparing with an earlier check. ServCat remembers the last one while it's
+  running, and logs an entry number and fingerprint each time; keep a copy
+  elsewhere to compare after a restart. The CSV has both for every entry.
+
 Each sign-in stores `ip`, the address that connected, and `forwarded_for`,
 what your reverse proxy said the visitor's address was. Behind a proxy,
 `ip` is the proxy, so read `forwarded_for`. Anyone who can reach ServCat
@@ -215,6 +229,21 @@ Two ways in, both ending in the same access/refresh JWT pair:
   sets the same session cookie a local login would (see "The web UI" above);
   `POST /api/auth/sso/token` is what a separate JS/Tauri client would call
   instead if one is ever built against the JSON API directly.
+
+**Requiring Microsoft sign-in.** With "Require Microsoft sign-in" on
+(`/admin/settings`), passwords only work for accounts marked as emergency
+accounts at `/admin/users`, for when Microsoft sign-in is down.
+Self-registration and password reset are off for everyone else, and new
+users can be added without a password. Turning it on:
+
+- needs SSO configured and at least one emergency account that is an admin
+  and has a password; the last one can't then be deactivated, demoted or
+  unmarked
+- signs everyone else out, including people who already used SSO. Pages
+  already open can work for up to 15 more minutes.
+
+Anything that signs in to the API with a password needs its account marked
+too.
 
 **Sign-in limits.** Failed password sign-ins are counted, and too many
 block further ones, even with the right password:

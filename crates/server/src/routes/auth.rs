@@ -60,7 +60,7 @@ async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let settings = org_settings::get(&state.pool).await?;
-    if !settings.allow_local_signup {
+    if !settings.allow_local_signup || settings.sso_only {
         return Err(ApiError::Forbidden);
     }
     if req.password.len() < 12 {

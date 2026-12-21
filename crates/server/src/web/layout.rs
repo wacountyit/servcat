@@ -20,6 +20,11 @@ pub struct Layout {
     pub pending_approvals: i64,
     /// Tickets given up on, shown to admins in the admin menu.
     pub failed_tickets: i64,
+    /// The account the server was installed with, while it still has that
+    /// password. Admins only, as is `audit_problem`.
+    pub setup_account: Option<String>,
+    pub audit_problem: bool,
+    pub can_reset_password: bool,
     pub active_nav: &'static str,
     /// The org's admin-configured display timezone (IANA name, e.g.
     /// `"America/Chicago"`) -- see `crate::timezone`. Templates should
@@ -42,6 +47,11 @@ impl Layout {
         } else {
             0
         };
+        let setup_account = if user.is_admin() {
+            servcat_db::repositories::users::setup_account(&state.pool).await?
+        } else {
+            None
+        };
         Ok(Self {
             app_name: settings.app_name,
             logo_url: settings.logo_url,
@@ -50,6 +60,9 @@ impl Layout {
             is_admin: user.is_admin(),
             pending_approvals,
             failed_tickets,
+            setup_account,
+            audit_problem: user.is_admin() && state.audit_watch.lock().unwrap().problem_found,
+            can_reset_password: state.mailer.is_some(),
             active_nav,
             timezone: settings.timezone,
         })

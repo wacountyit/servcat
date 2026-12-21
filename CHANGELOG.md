@@ -8,6 +8,9 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Fixed
 
+- A wrong password, a finished password reset and a failed Microsoft sign-in
+  each led to a "Failed to deserialize query string" error page instead of
+  the sign-in form and its message.
 - Opening several pages at once after 15 idle minutes could send some of
   them to the login page. A refresh token now keeps working for 60 seconds
   after it's exchanged; signing out, resetting the password or deactivating
@@ -40,6 +43,14 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- "Require Microsoft sign-in" setting: passwords then only work for accounts
+  marked as emergency accounts. Migration 0021 (reversible).
+- Admin pages show a reminder while the account ServCat was installed with
+  still has its original password.
+- The audit log detects entries changed, removed or added directly in the
+  database, with a daily check and one on demand. Migration 0022
+  (reversible). **If you replace `JWT_SIGNING_SECRET`, set `AUDIT_LOG_KEY` to
+  the old value.** The CSV export has two new columns at the end.
 - `/admin/dispatch`: failed and waiting tickets, why they failed, and
   re-sending them, optionally with a corrected target or field mapping
   that can be saved to the workflow. Re-sends and corrections are audited.

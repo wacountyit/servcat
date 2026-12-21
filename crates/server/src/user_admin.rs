@@ -7,7 +7,7 @@
 use serde_json::json;
 use servcat_db::{
     Pool,
-    repositories::{departments, users},
+    repositories::{departments, org_settings, users},
 };
 use servcat_model::{Role, RoleSet, User};
 use uuid::Uuid;
@@ -75,7 +75,54 @@ async fn ensure_not_last_admin(pool: &Pool, target: &User) -> Result<(), ApiErro
             target.display_name
         )));
     }
+    ensure_not_last_emergency_admin(pool, target).await
+}
+
+/// With single sign-on required, somebody must be able to get in without it.
+async fn ensure_not_last_emergency_admin(pool: &Pool, target: &User) -> Result<(), ApiError> {
+    if target.is_emergency_admin()
+        && org_settings::get(pool).await?.sso_only
+        && users::count_emergency_admins(pool).await? <= 1
+    {
+        return Err(ApiError::Conflict(format!(
+            "{} is the only emergency account with the admin role, and single sign-on is \
+             required -- mark another one first",
+            target.display_name
+        )));
+    }
     Ok(())
+}
+
+/// Lets an account use its password even when single sign-on is required.
+pub async fn set_break_glass(
+    pool: &Pool,
+    actor: &User,
+    target_id: Uuid,
+    break_glass: bool,
+) -> Result<(), ApiError> {
+    let before = users::get_by_id(pool, target_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
+    if before.break_glass == break_glass {
+        return Ok(());
+    }
+    if break_glass && before.password_hash.is_none() {
+        return Err(ApiError::BadRequest(format!(
+            "{} has no password, so can't be an emergency account",
+            before.display_name
+        )));
+    }
+    if !break_glass {
+        ensure_not_last_emergency_admin(pool, &before).await?;
+    }
+    users::set_break_glass(pool, before.id, break_glass).await?;
+    if !break_glass && org_settings::get(pool).await?.sso_only {
+        crate::auth::revoke_all_sessions(pool, before.id).await?;
+    }
+    let after = users::get_by_id(pool, before.id)
+        .await?
+        .ok_or(ApiError::Internal)?;
+    record_updated(pool, actor, &before, &after).await
 }
 
 /// Deactivating also counts as removing an admin.

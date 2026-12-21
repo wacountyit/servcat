@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Audit log check - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Audit log check</h1>
+{% include "admin/_subnav.html" %}
+
+{% if problem_count == 0 %}
+<p class="alert alert-success">Checked {{ checked }} {% if checked == 1 %}entry{% else %}entries{% endif %}: no sign of tampering.</p>
+{% else %}
+<div class="alert alert-error">
+  <strong>The audit log has been changed outside ServCat.</strong>
+  <ul>
+    {% for p in problems %}<li>{{ p }}</li>{% endfor %}
+    {% if unlisted > 0 %}<li>And {{ unlisted }} more.</li>{% endif %}
+  </ul>
+</div>
+{% if wrong_key %}
+<p class="alert alert-warning">
+  The oldest entries all fail, so the likely cause is a changed key. If
+  <code>JWT_SIGNING_SECRET</code> was replaced, set <code>AUDIT_LOG_KEY</code>
+  to its old value and restart.
+</p>
+{% endif %}
+{% endif %}
+
+{% if oldest_removed > 0 %}
+<p>The oldest {{ oldest_removed }} {% if oldest_removed == 1 %}entry has{% else %}entries have{% endif %} been removed. That's fine if someone cleared out old entries on purpose.</p>
+{% endif %}
+
+<div class="card">
+  <p><strong>Latest entry:</strong> {{ latest_entry }}</p>
+  <p><strong>Fingerprint:</strong> <code style="overflow-wrap:anywhere;">{{ fingerprint }}</code></p>
+  <p class="hint">
+    Keep a copy somewhere other than this server now and then. If entry
+    {{ latest_entry }} ever has a different fingerprint in the CSV download,
+    the log up to there was rewritten.
+  </p>
+</div>
+<p><a href="/admin/audit-log">Back to the audit log</a></p>
+{% endblock %}

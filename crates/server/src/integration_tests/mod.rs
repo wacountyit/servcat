@@ -15,6 +15,7 @@
 
 mod approval_chains;
 mod audit;
+mod audit_tamper;
 mod dispatch;
 mod harness;
 mod login_limit;
@@ -22,6 +23,7 @@ mod roles;
 mod security;
 mod seeding;
 mod self_help_gate;
+mod sso_only;
 mod structured_forms;
 mod ticket_payloads;
 mod web_flows;

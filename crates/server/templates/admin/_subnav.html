@@ -8,3 +8,13 @@
   <a href="/admin/settings" class="{% if admin_section == "settings" %}active{% endif %}">Settings</a>
   <a href="/admin/audit-log" class="{% if admin_section == "audit-log" %}active{% endif %}">Audit log</a>
 </nav>
+{% if layout.audit_problem %}
+<p class="alert alert-error" role="alert">The audit log has been changed outside ServCat. <a href="/admin/audit-log/check">See what's wrong</a></p>
+{% endif %}
+{% if let Some(email) = layout.setup_account %}
+<p class="alert alert-warning">
+  <strong>{{ email }}</strong> still has the password ServCat was installed with.
+  Give yourself an admin account of your own, then deactivate it{% if layout.can_reset_password %},
+  or <a href="/forgot-password">reset its password</a> if you're keeping it for emergencies{% endif %}.
+</p>
+{% endif %}

@@ -2,7 +2,7 @@ use servcat_model::{OrgSettings, RoutingSettings, UpdateOrgSettings};
 
 use crate::{DbError, Pool};
 
-const SELECT: &str = "SELECT app_name, logo_url, allow_local_signup, timezone, \
+const SELECT: &str = "SELECT app_name, logo_url, allow_local_signup, sso_only, timezone, \
      fallback_approver_group_id, support_contact, head_self_escalation, approval_reminder_days, \
      escalate_to_delegate, updated_at FROM org_settings WHERE id = 1";
 
@@ -39,11 +39,13 @@ pub async fn update(pool: &Pool, patch: &UpdateOrgSettings) -> Result<OrgSetting
         "UPDATE org_settings SET \
             app_name = COALESCE(?, app_name), \
             allow_local_signup = COALESCE(?, allow_local_signup), \
+            sso_only = COALESCE(?, sso_only), \
             timezone = COALESCE(?, timezone) \
          WHERE id = 1",
     )
     .bind(&patch.app_name)
     .bind(patch.allow_local_signup)
+    .bind(patch.sso_only)
     .bind(&patch.timezone)
     .execute(pool)
     .await?;

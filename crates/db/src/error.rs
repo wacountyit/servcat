@@ -14,6 +14,9 @@ pub enum DbError {
         source: serde_json::Error,
     },
 
+    #[error("the audit log key was not set at startup")]
+    NoAuditKey,
+
     #[error("{entity} {id} not found")]
     NotFound { entity: &'static str, id: String },
 }

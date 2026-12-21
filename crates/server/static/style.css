@@ -215,6 +215,9 @@ button.secondary, a.button-secondary { background: var(--surface); cursor: point
 .auth-logo { height: 48px; margin-bottom: 8px; }
 .auth-card label { text-align: left; }
 .secondary-action { display: block; margin-top: 16px; }
+.sso-button { display: block; text-align: center; padding: 10px 16px; border-radius: var(--radius); text-decoration: none; }
+.emergency-login { margin-top: 20px; }
+.emergency-login summary { cursor: pointer; color: var(--text-muted); font-size: 0.9rem; margin-bottom: 10px; }
 
 .empty-state {
   display: flex;

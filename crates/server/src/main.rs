@@ -1,6 +1,7 @@
 mod admin_ops;
 mod approval_chain;
 mod approval_reminders;
+mod audit_check;
 mod audit_trail;
 mod auth;
 mod catalog_seed;
@@ -54,6 +55,8 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Arc::new(AppConfig::from_env()?);
     let pool = servcat_db::connect_and_migrate(&config.database_url).await?;
+
+    audit_check::start(&pool, &config).await?;
 
     bootstrap_admin(&pool, &config).await?;
     routing_admin::ensure_default_groups(&pool).await?;
@@ -110,6 +113,7 @@ async fn main() -> anyhow::Result<()> {
         notifier,
         mailer,
         uploads_dir: config.uploads_dir.clone(),
+        audit_watch: Default::default(),
         sso: config
             .sso
             .clone()
@@ -128,6 +132,15 @@ async fn main() -> anyhow::Result<()> {
     dispatch::spawn(state.clone(), Duration::from_secs(15));
 
     login_limit::spawn_cleanup(state.clone());
+
+    audit_check::spawn(state.clone(), Duration::from_secs(24 * 60 * 60));
+
+    if state.sso.is_none() && org_settings::get(&state.pool).await?.sso_only {
+        tracing::warn!(
+            "single sign-on is required but not configured (AZURE_* variables): only emergency \
+             accounts can sign in"
+        );
+    }
 
     let app = routes::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(state.config.bind_addr).await?;
@@ -164,7 +177,7 @@ async fn bootstrap_admin(pool: &servcat_db::Pool, config: &AppConfig) -> anyhow:
     }
 
     let password_hash = auth::hash_password(password)?;
-    users::create(
+    let admin = users::create(
         pool,
         &NewUser {
             email: email.clone(),
@@ -179,6 +192,8 @@ async fn bootstrap_admin(pool: &servcat_db::Pool, config: &AppConfig) -> anyhow:
         Some(&password_hash),
     )
     .await?;
+
+    users::mark_setup_password(pool, admin.id).await?;
 
     tracing::warn!(%email, "created bootstrap admin account -- rotate its password and/or disable it once real admins exist");
     Ok(())

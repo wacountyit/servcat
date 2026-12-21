@@ -7,10 +7,11 @@ use axum::{
 };
 use serde::Deserialize;
 use servcat_db::repositories::org_settings;
-use servcat_model::UpdateOrgSettings;
+use servcat_model::{UpdateOrgSettings, User};
 
 use crate::{
     admin_ops,
+    error::ApiError,
     state::AppState,
     web::{
         layout::Layout,
@@ -32,6 +33,8 @@ struct SettingsTemplate {
     admin_section: &'static str,
     app_name: String,
     allow_local_signup: bool,
+    sso_only: bool,
+    sso_only_available: bool,
     sso_enabled: bool,
     timezones: Vec<TimezoneOption>,
     error: Option<String>,
@@ -51,17 +54,35 @@ struct TimezoneOption {
 
 async fn show(State(state): State<AppState>, WebUser(user): WebUser) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let layout = Layout::load(&state, &user, "admin").await?;
     let settings = org_settings::get(&state.pool).await?;
-    let timezones = timezone_options(&settings.timezone);
+    let form = UpdateSettingsForm {
+        app_name: settings.app_name,
+        allow_local_signup: settings.allow_local_signup,
+        sso_only: settings.sso_only,
+        timezone: settings.timezone,
+    };
+    render(&state, &user, form, None).await
+}
+
+async fn render(
+    state: &AppState,
+    user: &User,
+    form: UpdateSettingsForm,
+    error: Option<String>,
+) -> Result<Response, WebError> {
+    let layout = Layout::load(state, user, "admin").await?;
+    let sso_enabled = state.sso.is_some();
     Ok(html(SettingsTemplate {
         layout,
         admin_section: "settings",
-        app_name: settings.app_name,
-        allow_local_signup: settings.allow_local_signup,
-        sso_enabled: state.sso.is_some(),
-        timezones,
-        error: None,
+        app_name: form.app_name,
+        allow_local_signup: form.allow_local_signup,
+        sso_only: form.sso_only,
+        // It can always be turned off.
+        sso_only_available: sso_enabled || org_settings::get(&state.pool).await?.sso_only,
+        sso_enabled,
+        timezones: timezone_options(&form.timezone),
+        error,
     }))
 }
 
@@ -82,6 +103,8 @@ struct UpdateSettingsForm {
     app_name: String,
     #[serde(default)]
     allow_local_signup: bool,
+    #[serde(default)]
+    sso_only: bool,
     timezone: String,
 }
 
@@ -93,28 +116,21 @@ async fn update(
     require_admin(&user)?;
 
     if !crate::timezone::is_valid(&form.timezone) {
-        let layout = Layout::load(&state, &user, "admin").await?;
-        let timezones = timezone_options(&form.timezone);
-        return Ok(html(SettingsTemplate {
-            layout,
-            admin_section: "settings",
-            app_name: form.app_name,
-            allow_local_signup: form.allow_local_signup,
-            sso_enabled: state.sso.is_some(),
-            timezones,
-            error: Some("Please choose a valid timezone from the list.".to_string()),
-        }));
+        let error = "Please choose a valid timezone from the list.".to_string();
+        return render(&state, &user, form, Some(error)).await;
     }
 
-    admin_ops::update_settings(
-        &state.pool,
-        &user,
-        &UpdateOrgSettings {
-            app_name: Some(form.app_name),
-            allow_local_signup: Some(form.allow_local_signup),
-            timezone: Some(form.timezone),
-        },
-    )
-    .await?;
-    Ok(Redirect::to("/admin/settings").into_response())
+    let patch = UpdateOrgSettings {
+        app_name: Some(form.app_name.clone()),
+        allow_local_signup: Some(form.allow_local_signup),
+        sso_only: Some(form.sso_only),
+        timezone: Some(form.timezone.clone()),
+    };
+    match admin_ops::update_settings(&state, &user, &patch).await {
+        Ok(_) => Ok(Redirect::to("/admin/settings").into_response()),
+        Err(err @ (ApiError::Conflict(_) | ApiError::BadRequest(_))) => {
+            render(&state, &user, form, Some(format!("Not saved: {err}."))).await
+        }
+        Err(err) => Err(err.into()),
+    }
 }

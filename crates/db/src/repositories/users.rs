@@ -10,7 +10,7 @@ const SELECT: &str = "SELECT id, email, display_name, password_hash, external_id
      department_id, manager_user_id, \
      (SELECT GROUP_CONCAT(ur.role_id ORDER BY ur.role_id) FROM user_roles ur \
       WHERE ur.user_id = users.id) AS roles, \
-     is_active, created_at, updated_at FROM users";
+     is_active, break_glass, created_at, updated_at FROM users";
 
 /// Inserts a new user. `password_hash` must already be an Argon2id hash
 /// (or `None` for an SSO-only account) -- this layer never sees, hashes, or
@@ -149,8 +149,37 @@ pub async fn link_external_idp_subject(
 }
 
 pub async fn set_password_hash(pool: &Pool, id: Uuid, password_hash: &str) -> Result<(), DbError> {
-    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+    sqlx::query("UPDATE users SET password_hash = ?, has_setup_password = FALSE WHERE id = ?")
         .bind(password_hash)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Notes that this is the account the server was installed with, until its
+/// password is changed.
+pub async fn mark_setup_password(pool: &Pool, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET has_setup_password = TRUE WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// The email of an active account that still has its setup password.
+pub async fn setup_account(pool: &Pool) -> Result<Option<String>, DbError> {
+    let email = sqlx::query_scalar(
+        "SELECT email FROM users WHERE has_setup_password AND is_active LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(email)
+}
+
+pub async fn set_break_glass(pool: &Pool, id: Uuid, break_glass: bool) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET break_glass = ? WHERE id = ?")
+        .bind(break_glass)
         .bind(id)
         .execute(pool)
         .await?;
@@ -224,6 +253,18 @@ pub async fn count_active_with_role(pool: &Pool, role: Role) -> Result<i64, DbEr
          WHERE r.role_id = ? AND u.is_active = TRUE",
     )
     .bind(role)
+    .fetch_one(pool)
+    .await?;
+    Ok(count)
+}
+
+/// See `User::is_emergency_admin`.
+pub async fn count_emergency_admins(pool: &Pool) -> Result<i64, DbError> {
+    let count = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users u JOIN user_roles r ON r.user_id = u.id \
+         WHERE r.role_id = ? AND u.is_active AND u.break_glass AND u.password_hash IS NOT NULL",
+    )
+    .bind(Role::Admin)
     .fetch_one(pool)
     .await?;
     Ok(count)

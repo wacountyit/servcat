@@ -7,7 +7,7 @@
     <h1>{{ app_name }}</h1>
 
     {% if invalid_credentials %}
-    <p class="alert alert-error">Incorrect email or password.</p>
+    <p class="alert alert-error">Incorrect email or password.{% if sso_only %} Passwords only work for emergency accounts; everyone else signs in with Microsoft.{% endif %}</p>
     {% endif %}
     {% if let Some(wait) = wait %}
     <p class="alert alert-error">
@@ -19,11 +19,16 @@
     <p class="alert alert-success">Your password has been changed. Sign in with your new password.</p>
     {% endif %}
 
+    {% if sso_only %}
+    <a class="primary sso-button" href="/api/auth/sso/login">Sign in with Microsoft</a>
+    <details class="emergency-login">
+    <summary>Emergency account</summary>
+    {% endif %}
     <form method="post" action="/login" class="stacked-form">
       <input type="hidden" name="next" value="{{ next }}">
       <label>
         Email
-        <input type="email" name="email" required autofocus autocomplete="username">
+        <input type="email" name="email" required {% if !sso_only %}autofocus {% endif %}autocomplete="username">
       </label>
       <label>
         Password
@@ -36,7 +41,9 @@
     <p class="hint"><a href="/forgot-password">Forgot your password?</a></p>
     {% endif %}
 
-    {% if sso_enabled %}
+    {% if sso_only %}
+    </details>
+    {% else if sso_enabled %}
     <a class="secondary-action" href="/api/auth/sso/login">Sign in with Microsoft Entra ID</a>
     {% endif %}
   </div>

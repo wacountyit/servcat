@@ -41,6 +41,8 @@ struct LoginTemplate {
     app_name: String,
     logo_url: Option<String>,
     sso_enabled: bool,
+    /// Puts the password form out of the way.
+    sso_only: bool,
     /// Only true when a `Mailer` is configured -- self-service password
     /// reset needs somewhere to actually send the link.
     reset_enabled: bool,
@@ -54,12 +56,11 @@ struct LoginTemplate {
 #[derive(Deserialize)]
 struct LoginQuery {
     next: Option<String>,
-    #[serde(default)]
-    error: bool,
+    /// `error` and `reset` are set by being there at all: `?error=1`.
+    error: Option<String>,
     /// Minutes until sign-in is allowed again after too many failures.
     wait: Option<u32>,
-    #[serde(default)]
-    reset: bool,
+    reset: Option<String>,
 }
 
 /// Only a same-site path is ever accepted as a post-login destination --
@@ -104,13 +105,14 @@ async fn show_login(
         app_name: settings.app_name,
         logo_url: settings.logo_url,
         sso_enabled: state.sso.is_some(),
+        sso_only: settings.sso_only && state.sso.is_some(),
         reset_enabled: state.mailer.is_some(),
-        invalid_credentials: query.error,
+        invalid_credentials: query.error.is_some(),
         wait: query.wait.map(|n| match n {
             1 => "1 minute".to_string(),
             n => format!("{n} minutes"),
         }),
-        reset_success: query.reset,
+        reset_success: query.reset.is_some(),
         next,
     }))
 }

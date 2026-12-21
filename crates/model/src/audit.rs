@@ -12,6 +12,10 @@ pub struct AuditLogEntry {
     pub entity_id: Option<String>,
     pub metadata_json: Option<JsonValue>,
     pub created_at: Timestamp,
+    /// Position in the log, and the keyed hash that protects it. `None` for
+    /// an entry ServCat didn't write.
+    pub seq: Option<i64>,
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone)]

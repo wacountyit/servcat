@@ -10,6 +10,8 @@ pub struct OrgSettings {
     pub app_name: String,
     pub logo_url: Option<String>,
     pub allow_local_signup: bool,
+    /// Passwords only work for accounts marked `User::break_glass`.
+    pub sso_only: bool,
     /// IANA timezone name (e.g. `"America/Chicago"`) used only to render
     /// timestamps in the web UI and in notification emails -- every stored
     /// timestamp remains UTC regardless of this setting. Defaults to `"UTC"`.
@@ -47,6 +49,7 @@ crate::sql_enum::sql_string_enum!(HeadSelfEscalation {
 pub struct UpdateOrgSettings {
     pub app_name: Option<String>,
     pub allow_local_signup: Option<bool>,
+    pub sso_only: Option<bool>,
     pub timezone: Option<String>,
 }
 
@@ -72,4 +75,5 @@ pub struct PublicConfig {
     pub logo_url: Option<String>,
     pub allow_local_signup: bool,
     pub sso_enabled: bool,
+    pub sso_only: bool,
 }

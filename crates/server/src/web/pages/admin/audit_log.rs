@@ -13,13 +13,16 @@ use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use servcat_db::{
     DbError, Pool,
-    repositories::{audit, catalog, departments, org_settings, users, workflow_definitions},
+    repositories::{
+        audit, audit_chain::Problem, catalog, departments, org_settings, users,
+        workflow_definitions,
+    },
 };
 use servcat_model::{AuditFilter, AuditLogEntry, Timestamp, User};
 use uuid::Uuid;
 
 use crate::{
-    admin_ops,
+    admin_ops, audit_check,
     audit_trail::{self, AuditQuery, Entity},
     error::ApiError,
     state::AppState,
@@ -41,6 +44,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/audit-log", get(list))
         .route("/admin/audit-log.csv", get(export))
+        .route("/admin/audit-log/check", get(check))
 }
 
 /// One row as the template actually renders it, so the template only ever
@@ -271,6 +275,78 @@ fn display(value: &JsonValue, names: &HashMap<String, String>) -> String {
     }
 }
 
+#[derive(Template)]
+#[template(path = "admin/audit_check.html")]
+struct AuditCheckTemplate {
+    layout: Layout,
+    admin_section: &'static str,
+    checked: i64,
+    oldest_removed: i64,
+    problem_count: i64,
+    problems: Vec<String>,
+    unlisted: i64,
+    /// The oldest entries all fail, which looks like a changed key rather
+    /// than that many separate edits.
+    wrong_key: bool,
+    latest_entry: i64,
+    fingerprint: String,
+}
+
+async fn check(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+) -> Result<Response, WebError> {
+    require_admin(&user)?;
+    let report = audit_check::run(&state).await?;
+    let mut layout = Layout::load(&state, &user, "admin").await?;
+    layout.audit_problem = false; // The page itself says so.
+    let problems: Vec<String> = report
+        .problems
+        .iter()
+        .map(|p| describe(p, &layout.timezone))
+        .collect();
+    let sample = report.checked.min(10);
+    let wrong_key = sample > 1
+        && (1..=sample).all(|n| {
+            let expected = report.oldest_removed + n;
+            matches!(report.problems.get(n as usize - 1),
+                Some(Problem::Altered { seq, .. }) if *seq == expected)
+        });
+    let (latest_entry, fingerprint) = report.latest.map(|l| (l.seq, l.hash)).unwrap_or_default();
+    Ok(html(AuditCheckTemplate {
+        layout,
+        admin_section: "audit-log",
+        checked: report.checked,
+        oldest_removed: report.oldest_removed,
+        problem_count: report.problem_count,
+        unlisted: report.problem_count - problems.len() as i64,
+        wrong_key,
+        problems,
+        latest_entry,
+        fingerprint,
+    }))
+}
+
+fn describe(problem: &Problem, tz: &str) -> String {
+    match problem {
+        Problem::Altered {
+            seq,
+            action,
+            created_at,
+        } => format!(
+            "Entry {seq} ({action}, {}) isn't what was recorded.",
+            crate::timezone::format_local(created_at, tz)
+        ),
+        Problem::Missing { from, to } if from == to => format!("Entry {from} is missing."),
+        Problem::Missing { from, to } => format!("Entries {from} to {to} are missing."),
+        Problem::Added { count: 1 } => "1 entry was added by something else.".into(),
+        Problem::Added { count } => format!("{count} entries were added by something else."),
+        Problem::Rewritten { seq } => format!(
+            "Entry {seq} was there at an earlier check, and has since been removed or replaced."
+        ),
+    }
+}
+
 /// Everything matching the filters, streamed so that size isn't a limit.
 async fn export(
     State(state): State<AppState>,
@@ -337,7 +413,7 @@ async fn next_chunk(mut export: Export) -> Result<Option<(String, Export)>, DbEr
     let mut out = String::new();
     if export.after.is_none() {
         out.push_str(
-            "time_utc,actor,actor_email,actor_id,action,entity_type,entity_id,details\r\n",
+            "time_utc,actor,actor_email,actor_id,action,entity_type,entity_id,details,entry,fingerprint\r\n",
         );
     }
     export.finished = (entries.len() as i64) < EXPORT_BATCH;
@@ -363,6 +439,8 @@ async fn next_chunk(mut export: Export) -> Result<Option<(String, Export)>, DbEr
                 .metadata_json
                 .map(|m| m.to_string())
                 .unwrap_or_default(),
+            entry.seq.map(|n| n.to_string()).unwrap_or_default(),
+            entry.hash.unwrap_or_default(),
         ];
         out.push_str(&fields.map(|f| csv_field(&f)).join(","));
         out.push_str("\r\n");
