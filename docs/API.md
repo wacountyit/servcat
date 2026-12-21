@@ -13,7 +13,7 @@ via a session cookie instead, and isn't listed here.
 | GET | `/health` | none | liveness check |
 | GET | `/api/config` | none | org name, seal, `allow_local_signup`, `sso_enabled` |
 | GET | `/uploads/{*path}` | none | serves uploaded org/department seals (never `intake/` attachments) |
-| POST | `/api/auth/login` | none | local email/password login |
+| POST | `/api/auth/login` | none | local email/password login; `429` with `Retry-After` after too many failures |
 | POST | `/api/auth/register` | none | local self-registration, 403 unless `allow_local_signup` |
 | POST | `/api/auth/refresh` | none | rotate a refresh token for a new access/refresh pair |
 | POST | `/api/auth/logout` | none | revoke a refresh token |

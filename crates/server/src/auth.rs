@@ -18,6 +18,7 @@ use crate::{
     audit_trail::{self, Entity},
     client_info::ClientInfo,
     error::ApiError,
+    login_limit,
     state::AppState,
 };
 
@@ -41,14 +42,17 @@ pub async fn issue_token_pair(state: &AppState, user: &User) -> Result<(String, 
 /// `POST /auth/login` and the web UI's `POST /login`. Returns the same
 /// generic `Unauthorized` whether the email doesn't exist, has no local
 /// password (SSO-only), is deactivated, or the password is wrong -- avoids
-/// confirming to a caller which emails have accounts.
+/// confirming to a caller which emails have accounts. Repeated failures get
+/// `TooManyAttempts` (see `login_limit`), even with the right password.
 pub async fn authenticate_local(
-    pool: &Pool,
+    state: &AppState,
     email: &str,
     password: &str,
     client: &ClientInfo,
 ) -> Result<User, ApiError> {
+    let pool = &state.pool;
     let user = users::get_by_email(pool, email).await?;
+    let attempt = login_limit::begin(state, user.as_ref(), email, client).await?;
     let failure = match &user {
         None => Some("unknown_email"),
         Some(user) if !user.is_active => Some("deactivated"),
@@ -60,13 +64,14 @@ pub async fn authenticate_local(
     };
     match (user, failure) {
         (Some(user), None) => {
+            attempt.succeeded(state).await?;
             audit_trail::record_login(pool, &user, "password", client).await?;
             Ok(user)
         }
         (user, reason) => {
             let reason = reason.unwrap_or("unknown_email");
             audit_trail::record_failed_login(pool, user.as_ref(), email, reason, client).await?;
-            Err(ApiError::Unauthorized)
+            Err(attempt.failed(state, user.as_ref(), client).await?)
         }
     }
 }
@@ -340,15 +345,17 @@ async fn redeem_password_reset_token(pool: &Pool, raw_token: &str) -> Result<Uui
 /// using the old, possibly compromised one. `BadRequest` means the link is
 /// no good.
 pub async fn reset_password(
-    pool: &Pool,
+    state: &AppState,
     raw_token: &str,
     new_password: &str,
     client: &ClientInfo,
 ) -> Result<(), ApiError> {
+    let pool = &state.pool;
     let user_id = redeem_password_reset_token(pool, raw_token).await?;
     let password_hash = hash_password(new_password)?;
     users::set_password_hash(pool, user_id, &password_hash).await?;
     revoke_all_sessions(pool, user_id).await?;
+    login_limit::clear_account(state, user_id, client).await?;
     let user = users::get_by_id(pool, user_id)
         .await?
         .ok_or(ApiError::Internal)?;

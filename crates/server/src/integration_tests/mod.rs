@@ -17,6 +17,7 @@ mod approval_chains;
 mod audit;
 mod dispatch;
 mod harness;
+mod login_limit;
 mod roles;
 mod security;
 mod seeding;

@@ -9,6 +9,12 @@
     {% if invalid_credentials %}
     <p class="alert alert-error">Incorrect email or password.</p>
     {% endif %}
+    {% if let Some(wait) = wait %}
+    <p class="alert alert-error">
+      Too many failed sign-ins. Try again in {{ wait }}{% if reset_enabled %},
+      or reset your password below{% endif %}.
+    </p>
+    {% endif %}
     {% if reset_success %}
     <p class="alert alert-success">Your password has been changed. Sign in with your new password.</p>
     {% endif %}

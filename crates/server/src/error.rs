@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -52,6 +52,10 @@ pub enum ApiError {
         show_detail: bool,
     },
 
+    /// 429, with `Retry-After`.
+    #[error("too many failed sign-ins; try again later")]
+    TooManyAttempts { retry_after_seconds: u64 },
+
     #[error("internal error")]
     Internal,
 }
@@ -67,6 +71,7 @@ impl ApiError {
             ApiError::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::ForbiddenReason(_) => StatusCode::FORBIDDEN,
             ApiError::Routing { .. } => StatusCode::CONFLICT,
+            ApiError::TooManyAttempts { .. } => StatusCode::TOO_MANY_REQUESTS,
             ApiError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -132,6 +137,17 @@ impl IntoResponse for ApiError {
                 body["detail"] = json!(detail);
             }
             return (status, Json(body)).into_response();
+        }
+        if let ApiError::TooManyAttempts {
+            retry_after_seconds,
+        } = &self
+        {
+            return (
+                status,
+                [(header::RETRY_AFTER, retry_after_seconds.to_string())],
+                Json(json!({ "error": self.to_string() })),
+            )
+                .into_response();
         }
         if let ApiError::Unprocessable { field_errors, .. } = &self
             && !field_errors.is_empty()

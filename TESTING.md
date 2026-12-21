@@ -38,6 +38,9 @@ approving their own request, child requests from a new-hire form),
 multi-role permissions on every admin API route and page, role-change
 guards, and users/roles surviving migrations 0014-0016 up, down, and up.
 
+They also cover sign-in limits (`login_limit.rs`): each limit, simultaneous
+guesses, and what lifts a block.
+
 They also cover the audit log (`audit.rs`): an entry for admin changes,
 decisions, sign-ins and ticket outcomes, plus filters and CSV export.
 
@@ -102,6 +105,9 @@ API; there is no frontend in this repo yet to click through.
 
 - [ ] Logging in as the bootstrap admin (`POST /auth/login`) returns an
       access token, a refresh token, and the expected `user` profile.
+- [ ] Five wrong passwords through your real proxy block that account from
+      your address ("Try again in 1 minute"), while a colleague on another
+      machine can still sign in, and so can you after the minute is up.
 - [ ] `POST /auth/register` returns 403 while `allow_local_signup` is
       `false` (the default).
 - [ ] After `PATCH /admin/settings {"allow_local_signup": true}` as an

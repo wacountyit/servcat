@@ -32,7 +32,7 @@ async fn login(
     client: ClientInfo,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
-    let user = auth::authenticate_local(&state.pool, &req.email, &req.password, &client).await?;
+    let user = auth::authenticate_local(&state, &req.email, &req.password, &client).await?;
     let (access_token, refresh_token) = auth::issue_token_pair(&state, &user).await?;
     Ok(Json(TokenResponse {
         access_token,
@@ -188,5 +188,5 @@ async fn confirm_password_reset(
         ));
     }
 
-    auth::reset_password(&state.pool, &req.token, &req.new_password, &client).await
+    auth::reset_password(&state, &req.token, &req.new_password, &client).await
 }

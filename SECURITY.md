@@ -107,11 +107,12 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **Known gaps (not yet built)**
 
-- No rate limiting on `POST /auth/login` or `POST /auth/register`. Put a
-  reverse proxy or WAF rate limit in front of both if this is reachable
-  from an untrusted network -- see the production hardening checklist
-  below for concrete options. Each failed sign-in also adds an `audit_log`
-  row, so an unthrottled attack grows that table.
+- Self-registration and password-reset requests aren't rate-limited (see
+  the checklist below). Password sign-ins are
+  ([FEATURES.md](FEATURES.md#signing-in)).
+- Someone who can reach the app's port from a private address without going
+  through the proxy can invent an `X-Forwarded-For`, which gets around the
+  per-address sign-in limits. The per-account limit still applies.
 - `ApprovalNotifier` emails the approver via SMTP when configured
   (`SMTP_HOST`/`SMTP_FROM_ADDRESS`), otherwise falls back to logging only.
   Either way, nothing in the approval flow depends on a notification
@@ -147,31 +148,19 @@ Work through this before exposing a deployment beyond your own machine:
 - [ ] If the host is on a shared or multi-tenant network, firewall
       everything except the reverse proxy's port; don't rely on the app
       port alone being "not commonly guessed."
-- [ ] Rate-limit `POST /api/auth/login` and `POST /api/auth/register`
-      (there is no in-app rate limiting -- see "Known gaps" above). This
-      has to happen in front of the app, at whichever layer is already
-      terminating your traffic:
-      - **Your own nginx/Traefik/NGINX Proxy Manager** (the "I already
-        have a reverse proxy" path in `install.sh`): add a `limit_req`
-        zone scoped to the auth paths, e.g. in nginx:
-        ```
-        limit_req_zone $binary_remote_addr zone=servcat_auth:10m rate=5r/m;
-        location ~ ^/api/auth/(login|register)$ {
-            limit_req zone=servcat_auth burst=5 nodelay;
-            proxy_pass http://127.0.0.1:8080;
-        }
-        ```
-      - **The bundled Caddy** (`install.sh`'s "set one up for me" path):
-        the stock `caddy:2-alpine` image `docker-compose.yml` uses has no
-        rate limiting built in. Either swap in a custom Caddy build with
-        the [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit)
-        plugin, or put something in front of Caddy that can do it
-        (a cloud provider's WAF/load balancer, Cloudflare, etc.).
-      - If this deployment doesn't need to be reachable from the open
-        internet at all (common for an internal county IT tool), the
-        simplest and most robust option is often to just not expose it
-        publicly -- restrict it to your internal network or a VPN instead
-        of relying on rate limiting to make public exposure safe.
+- [ ] Make sure sign-in limits see real addresses. Your proxy must send
+      `X-Forwarded-For` (the bundled Caddy does; in nginx,
+      `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`), and
+      the app's own port must not be reachable around it. Without the
+      header everyone shares the proxy's address and its limit. Check by
+      signing in and looking at `forwarded_for` in `/admin/audit-log`.
+- [ ] If local signup or email password reset is on and the site is public,
+      rate-limit `/api/auth/register`, `/forgot-password` and
+      `/api/auth/password-reset/request` at the proxy: ServCat limits only
+      password sign-ins. The stock `caddy:2-alpine` image can't do this; it
+      needs the [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit)
+      plugin or something in front of it. For an internal tool, keeping it
+      on your network or VPN is simpler and safer.
 - [ ] Put `scripts/backup-db.sh` on a schedule (cron/systemd timer) and
       actually run `scripts/restore-db.sh` against a test database at
       least once before you need it for real.

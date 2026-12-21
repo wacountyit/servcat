@@ -50,6 +50,11 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Security
 
+- Password sign-ins are limited: repeated failures block further attempts
+  for 1 to 15 minutes, per account and per address. API clients get `429`
+  with `Retry-After`. Migration 0019 (reversible). **Behind your own reverse
+  proxy, make sure it sends `X-Forwarded-For`**, or everyone shares one
+  address's limit.
 - Ticket connectors and the Entra ID client now have connect and request
   timeouts. An unresponsive ticketing system used to leave an approved
   request stuck with its ticket `pending`; it is now recorded as failed.

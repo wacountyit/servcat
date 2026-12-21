@@ -161,7 +161,7 @@ ServCat.
   record that the list changed and its new version, not the wording.
 - **Decisions**: every approval, rejection (with its reason) and expiry,
   listed against the request.
-- **Sign-ins**: successful and failed, password and SSO, plus password
+- **Sign-ins**: successful, failed and blocked, password and SSO, plus password
   resets and self-registration.
 - **Tickets**: each one delivered or given up on. Retries in between only
   go to the server log.
@@ -215,6 +215,22 @@ Two ways in, both ending in the same access/refresh JWT pair:
   sets the same session cookie a local login would (see "The web UI" above);
   `POST /api/auth/sso/token` is what a separate JS/Tauri client would call
   instead if one is ever built against the JSON API directly.
+
+**Sign-in limits.** Failed password sign-ins are counted, and too many
+block further ones, even with the right password:
+
+| Failures | Counted over | What is blocked |
+| --- | --- | --- |
+| 5 on one account from one address | 24 hours | that account from that address |
+| 20 on one account from anywhere | 24 hours | that account |
+| 100 from one address on any account | 1 hour | that address |
+
+The first block lasts 1 minute; each further failure doubles it, up to 15.
+Nothing needs an admin to unlock. Signing in successfully, or resetting the
+password by email, clears an account's count. The 20-failure limit means a
+determined stranger can keep someone's *password* sign-in blocked; SSO is
+never affected. Failed attempts and the start of each block are in the
+audit log.
 
 ## Organization branding
 

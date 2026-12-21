@@ -45,6 +45,8 @@ struct LoginTemplate {
     /// reset needs somewhere to actually send the link.
     reset_enabled: bool,
     invalid_credentials: bool,
+    /// "4 minutes", when blocked after too many failures.
+    wait: Option<String>,
     reset_success: bool,
     next: String,
 }
@@ -54,6 +56,8 @@ struct LoginQuery {
     next: Option<String>,
     #[serde(default)]
     error: bool,
+    /// Minutes until sign-in is allowed again after too many failures.
+    wait: Option<u32>,
     #[serde(default)]
     reset: bool,
 }
@@ -102,6 +106,10 @@ async fn show_login(
         sso_enabled: state.sso.is_some(),
         reset_enabled: state.mailer.is_some(),
         invalid_credentials: query.error,
+        wait: query.wait.map(|n| match n {
+            1 => "1 minute".to_string(),
+            n => format!("{n} minutes"),
+        }),
         reset_success: query.reset,
         next,
     }))
@@ -120,7 +128,7 @@ async fn submit_login(
     Form(form): Form<LoginForm>,
 ) -> Response {
     let next = safe_next(form.next);
-    match auth::authenticate_local(&state.pool, &form.email, &form.password, &client).await {
+    match auth::authenticate_local(&state, &form.email, &form.password, &client).await {
         Ok(user) => match auth::issue_token_pair(&state, &user).await {
             Ok((access_token, refresh_token)) => {
                 let mut res = Redirect::to(&next).into_response();
@@ -129,6 +137,13 @@ async fn submit_login(
             }
             Err(_) => login_failed(&next),
         },
+        Err(ApiError::TooManyAttempts {
+            retry_after_seconds,
+        }) => {
+            let minutes = retry_after_seconds.div_ceil(60);
+            let next = session::encode_next(&next);
+            Redirect::to(&format!("/login?wait={minutes}&next={next}")).into_response()
+        }
         Err(_) => login_failed(&next),
     }
 }
@@ -282,7 +297,7 @@ async fn submit_reset_password(
         }));
     }
 
-    match auth::reset_password(&state.pool, &form.token, &form.new_password, &client).await {
+    match auth::reset_password(&state, &form.token, &form.new_password, &client).await {
         Ok(()) => {}
         Err(ApiError::BadRequest(_)) => {
             return Ok(html(ResetPasswordTemplate {

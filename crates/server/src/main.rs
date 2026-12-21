@@ -15,6 +15,7 @@ mod expiry_handler;
 mod intake_files;
 #[cfg(test)]
 mod integration_tests;
+mod login_limit;
 mod orchestrator;
 mod routes;
 mod routing_admin;
@@ -125,6 +126,8 @@ async fn main() -> anyhow::Result<()> {
     approval_reminders::spawn(state.clone(), Duration::from_secs(15 * 60));
 
     dispatch::spawn(state.clone(), Duration::from_secs(15));
+
+    login_limit::spawn_cleanup(state.clone());
 
     let app = routes::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind(state.config.bind_addr).await?;
