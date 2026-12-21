@@ -78,7 +78,7 @@ pub async fn require_session(
         .path_and_query()
         .map(|p| p.as_str())
         .unwrap_or("/");
-    Redirect::to(&format!("/login?next={}", urlencoding_encode(next_path))).into_response()
+    Redirect::to(&format!("/login?next={}", encode_next(next_path))).into_response()
 }
 
 async fn valid_user_for_access_token(state: &AppState, token: &str) -> Option<User> {
@@ -105,19 +105,28 @@ pub fn set_session_cookies(
 ) {
     let access_max_age = state.config.access_token_ttl.as_secs() as i64;
     let refresh_max_age = state.config.refresh_token_ttl.as_secs() as i64;
-    push_cookie(res, ACCESS_COOKIE, access_token, access_max_age);
-    push_cookie(res, REFRESH_COOKIE, refresh_token, refresh_max_age);
+    let secure = state.config.cookie_secure;
+    push_cookie(res, ACCESS_COOKIE, access_token, access_max_age, secure);
+    push_cookie(res, REFRESH_COOKIE, refresh_token, refresh_max_age, secure);
 }
 
 /// Clears both session cookies (used on logout).
-pub fn clear_session_cookies(res: &mut Response) {
-    push_cookie(res, ACCESS_COOKIE, "", 0);
-    push_cookie(res, REFRESH_COOKIE, "", 0);
+pub fn clear_session_cookies(state: &AppState, res: &mut Response) {
+    let secure = state.config.cookie_secure;
+    push_cookie(res, ACCESS_COOKIE, "", 0, secure);
+    push_cookie(res, REFRESH_COOKIE, "", 0, secure);
 }
 
-fn push_cookie(res: &mut Response, name: &'static str, value: &str, max_age_secs: i64) {
+fn push_cookie(
+    res: &mut Response,
+    name: &'static str,
+    value: &str,
+    max_age_secs: i64,
+    secure: bool,
+) {
     let mut cookie = Cookie::new(name, value.to_string());
     cookie.set_http_only(true);
+    cookie.set_secure(secure);
     cookie.set_path("/");
     cookie.set_same_site(SameSite::Lax);
     cookie.set_max_age(Some(time::Duration::seconds(max_age_secs.max(0))));
@@ -126,10 +135,9 @@ fn push_cookie(res: &mut Response, name: &'static str, value: &str, max_age_secs
     }
 }
 
-/// Minimal percent-encoding for the `next` redirect query param -- only path
-/// characters ever appear here (this server's own URIs), so a small manual
-/// encoder avoids pulling in a whole crate for it.
-fn urlencoding_encode(s: &str) -> String {
+/// Minimal percent-encoding for the `next` redirect query param; a small
+/// manual encoder avoids pulling in a whole crate for it.
+pub fn encode_next(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for byte in s.bytes() {
         match byte {

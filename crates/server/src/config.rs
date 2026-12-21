@@ -25,10 +25,14 @@ pub struct AppConfig {
     pub connectors: ConnectorsConfig,
     pub smtp: Option<SmtpConfig>,
     /// This deployment's own externally-reachable base URL (e.g.
-    /// `https://servcat.example.com`, no trailing slash required), used only
-    /// to build a link straight to `/approvals` in approval notification
-    /// emails. Notifications still work without it, just without a link.
+    /// `https://servcat.example.com`, no trailing slash required), used
+    /// to build absolute links (emails, ticket bodies) and to pick the
+    /// default for `cookie_secure`. Notifications still work without it,
+    /// just without a link.
     pub app_base_url: Option<String>,
+    /// Whether session cookies carry `Secure`, so browsers only ever send
+    /// them over HTTPS. See `cookie_secure`.
+    pub cookie_secure: bool,
     /// `DEMO_USER_PASSWORD`, when `SEED_DEMO_DATA=true`: creates demo users
     /// with a working approval chain (see `demo_seed`). Dev/test only.
     pub demo_user_password: Option<String>,
@@ -83,6 +87,20 @@ pub struct ConnectorsConfig {
 
 fn env_var(key: &str) -> Option<String> {
     env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// `COOKIE_SECURE` if set, otherwise on exactly when `APP_BASE_URL` is
+/// https. It can't simply default to on: over plain HTTP the browser would
+/// drop the cookies and signing in would silently loop back to `/login`.
+fn cookie_secure(setting: Option<&str>, app_base_url: Option<&str>) -> anyhow::Result<bool> {
+    match setting.map(str::to_ascii_lowercase).as_deref() {
+        Some("true" | "1") => Ok(true),
+        Some("false" | "0") => Ok(false),
+        Some(other) => anyhow::bail!("invalid COOKIE_SECURE '{other}' (expected true or false)"),
+        None => Ok(app_base_url
+            .and_then(|url| url::Url::parse(url.trim()).ok())
+            .is_some_and(|url| url.scheme() == "https")),
+    }
 }
 
 impl AppConfig {
@@ -193,6 +211,16 @@ impl AppConfig {
             }
         };
 
+        let app_base_url = env_var("APP_BASE_URL");
+        let cookie_secure =
+            cookie_secure(env_var("COOKIE_SECURE").as_deref(), app_base_url.as_deref())?;
+        if !cookie_secure {
+            tracing::warn!(
+                "session cookies are not marked Secure -- set APP_BASE_URL to this deployment's \
+                 https:// address (or COOKIE_SECURE=true) unless it is only used over plain HTTP"
+            );
+        }
+
         Ok(Self {
             database_url,
             bind_addr,
@@ -207,7 +235,8 @@ impl AppConfig {
             bootstrap_allow_local_signup,
             sso,
             smtp,
-            app_base_url: env_var("APP_BASE_URL"),
+            app_base_url,
+            cookie_secure,
             demo_user_password: env_var("SEED_DEMO_DATA")
                 .filter(|v| v.eq_ignore_ascii_case("true"))
                 .and(env_var("DEMO_USER_PASSWORD")),
@@ -224,5 +253,22 @@ impl AppConfig {
                 freshservice_api_key: env_var("FRESHSERVICE_API_KEY"),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cookie_secure;
+
+    #[test]
+    fn cookie_secure_follows_the_base_url_unless_overridden() {
+        let secure = |setting, url| cookie_secure(setting, url).unwrap();
+        assert!(secure(None, Some("https://servcat.example")));
+        assert!(secure(None, Some("HTTPS://servcat.example")));
+        assert!(!secure(None, Some("http://10.0.0.5:8080")));
+        assert!(!secure(None, None));
+        assert!(secure(Some("true"), None));
+        assert!(!secure(Some("False"), Some("https://servcat.example")));
+        assert!(cookie_secure(Some("yes please"), None).is_err());
     }
 }

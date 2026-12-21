@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 use servcat_model::TargetSystem;
 
-use crate::{ConnectorError, DispatchResult, TicketConnector};
+use crate::{ConnectorError, DispatchResult, TicketConnector, http_client};
 
 /// Generic REST webhook: POSTs the rendered payload as JSON to a fixed URL
 /// with an optional bearer token. Works with almost anything that can accept
@@ -22,7 +22,7 @@ pub struct WebhookConnector {
 impl WebhookConnector {
     pub fn new(url: String, bearer_token: Option<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             url,
             bearer_token,
         }

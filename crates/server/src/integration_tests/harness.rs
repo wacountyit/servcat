@@ -116,6 +116,7 @@ impl TestApp {
             },
             smtp: None,
             app_base_url: Some("https://servcat.example".into()),
+            cookie_secure: true,
             demo_user_password: None,
         };
         crate::routing_admin::ensure_default_groups(&pool)

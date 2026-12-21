@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "servcat-approvals"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "servcat-connectors"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "reqwest",
@@ -2076,13 +2076,14 @@ dependencies = [
  "servcat-model",
  "tera",
  "thiserror",
+ "tokio",
  "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "servcat-db"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde_json",
@@ -2095,7 +2096,7 @@ dependencies = [
 
 [[package]]
 name = "servcat-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2106,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "servcat-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2144,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "servcat-workflow-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde_json",

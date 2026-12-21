@@ -6,6 +6,19 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ## [Unreleased]
 
+### Security
+
+- Ticket connectors and the Entra ID client now have connect and request
+  timeouts. An unresponsive ticketing system used to leave an approved
+  request stuck with its ticket `pending`; it is now recorded as failed.
+- Fixed an open redirect after login: `next=/\host` was accepted as a
+  same-site path. `next` is also encoded when a failed login carries it over.
+- Session cookies are marked `Secure` when `APP_BASE_URL` is https
+  (`COOKIE_SECURE` overrides). **If you set an https `APP_BASE_URL` but sign
+  in over plain HTTP, set `COOKIE_SECURE=false` or sign-in will fail.**
+- Added a Content-Security-Policy and other security headers to every
+  response; uploaded seals are served sandboxed so script in an SVG can't run.
+
 ### Added
 
 - Multi-role users (`user_roles`, new `department_head` role): permissions

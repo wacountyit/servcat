@@ -59,12 +59,27 @@ struct LoginQuery {
 /// Only a same-site path is ever accepted as a post-login destination --
 /// anything else (an absolute URL, a scheme-relative `//host/...`) is
 /// treated the same as if `next` had been absent, so a crafted login link
-/// can't be used to bounce a signed-in browser off-site.
+/// can't be used to bounce a signed-in browser off-site. Browsers read `\`
+/// as `/` and drop tabs and newlines when resolving a `Location`, so
+/// `/\host` and `/<tab>/host` are really `//host`; neither character
+/// belongs in this app's own paths, so any occurrence is refused.
 fn safe_next(next: Option<String>) -> String {
     match next {
-        Some(n) if n.starts_with('/') && !n.starts_with("//") => n,
+        Some(n)
+            if n.starts_with('/')
+                && !n.starts_with("//")
+                && !n.chars().any(|c| c == '\\' || c.is_control()) =>
+        {
+            n
+        }
         _ => "/".to_string(),
     }
+}
+
+/// Back to the login form after a failed attempt, keeping `next`.
+fn login_failed(next: &str) -> Response {
+    let next = session::encode_next(next);
+    Redirect::to(&format!("/login?error=1&next={next}")).into_response()
 }
 
 async fn show_login(
@@ -106,9 +121,9 @@ async fn submit_login(State(state): State<AppState>, Form(form): Form<LoginForm>
                 session::set_session_cookies(&state, &mut res, &access_token, &refresh_token);
                 res
             }
-            Err(_) => Redirect::to(&format!("/login?error=1&next={next}")).into_response(),
+            Err(_) => login_failed(&next),
         },
-        Err(_) => Redirect::to(&format!("/login?error=1&next={next}")).into_response(),
+        Err(_) => login_failed(&next),
     }
 }
 
@@ -152,7 +167,7 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> Response {
         let _ = auth::redeem_refresh_token(&state.pool, cookie.value()).await;
     }
     let mut res = Redirect::to("/login").into_response();
-    session::clear_session_cookies(&mut res);
+    session::clear_session_cookies(&state, &mut res);
     res
 }
 
@@ -280,4 +295,40 @@ async fn submit_reset_password(
     auth::revoke_all_sessions(&state.pool, user_id).await?;
 
     Ok(Redirect::to("/login?reset=1").into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_accepts_only_same_site_paths() {
+        for ok in ["/", "/requests/1", "/catalog?q=a&kind=urgent", "/a//b"] {
+            assert_eq!(safe_next(Some(ok.into())), ok);
+        }
+        for bad in [
+            "",
+            "requests",
+            "https://evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "/\\/evil.example",
+            "\\\\evil.example",
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "/ok\r\nSet-Cookie: a=b",
+        ] {
+            assert_eq!(safe_next(Some(bad.into())), "/", "{bad:?}");
+        }
+        assert_eq!(safe_next(None), "/");
+    }
+
+    #[test]
+    fn failed_login_keeps_next_as_a_single_parameter() {
+        let res = login_failed("/catalog?q=a&error=0#x");
+        assert_eq!(
+            res.headers()[axum::http::header::LOCATION],
+            "/login?error=1&next=/catalog?q=a%26error=0%23x"
+        );
+    }
 }

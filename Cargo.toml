@@ -52,7 +52,7 @@ argon2 = "0.5"
 rand = "0.8"
 axum = { version = "0.8", features = ["macros"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["cors", "trace", "timeout"] }
+tower-http = { version = "0.6", features = ["cors", "set-header", "trace", "timeout"] }
 dotenvy = "0.15"
 lettre = { version = "0.11", default-features = false, features = [
     "builder",

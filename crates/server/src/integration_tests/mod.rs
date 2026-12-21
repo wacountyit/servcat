@@ -16,6 +16,7 @@
 mod approval_chains;
 mod harness;
 mod roles;
+mod security;
 mod seeding;
 mod self_help_gate;
 mod structured_forms;

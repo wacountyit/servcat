@@ -80,6 +80,7 @@ services:
       SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
       SMTP_FROM_NAME: ${SMTP_FROM_NAME:-}
       APP_BASE_URL: ${APP_BASE_URL:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
       RUST_LOG: ${RUST_LOG:-info,servcat=debug,sqlx=warn}
     volumes:
       - servcat_uploads:/app/data/uploads

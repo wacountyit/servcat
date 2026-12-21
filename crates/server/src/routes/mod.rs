@@ -14,8 +14,14 @@ mod workflow_definitions;
 
 use std::time::Duration;
 
-use axum::{Router, http::HeaderValue, http::StatusCode, routing::get};
-use tower_http::{cors::CorsLayer, timeout::TimeoutLayer, trace::TraceLayer};
+use axum::{
+    Router,
+    http::{HeaderName, HeaderValue, StatusCode, header},
+    routing::get,
+};
+use tower_http::{
+    cors::CorsLayer, set_header::SetResponseHeaderLayer, timeout::TimeoutLayer, trace::TraceLayer,
+};
 
 use crate::state::AppState;
 
@@ -38,10 +44,25 @@ fn api_router() -> Router<AppState> {
         .merge(routing::routes())
 }
 
+/// The web UI loads only its own `/static` files and `/uploads` seals. It
+/// has no inline scripts, but templates do use `style` attributes, hence
+/// `'unsafe-inline'` for styles alone.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
+     object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+/// Added to every response that doesn't already set the header itself
+/// (`uploads::serve` sends a stricter policy of its own).
+const SECURITY_HEADERS: [(HeaderName, &str); 4] = [
+    (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::X_FRAME_OPTIONS, "DENY"),
+    (header::REFERRER_POLICY, "same-origin"),
+];
+
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&state.config.cors_allowed_origins);
 
-    Router::new()
+    let router = Router::new()
         .merge(health::routes())
         .route("/uploads/{*path}", get(uploads::serve))
         .nest("/api", api_router())
@@ -51,7 +72,17 @@ pub fn build_router(state: AppState) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(30),
         ))
-        .layer(cors)
+        .layer(cors);
+
+    // Outermost, so error, timeout and CORS responses get them too.
+    SECURITY_HEADERS
+        .into_iter()
+        .fold(router, |router, (name, value)| {
+            router.layer(SetResponseHeaderLayer::if_not_present(
+                name,
+                HeaderValue::from_static(value),
+            ))
+        })
         .with_state(state)
 }
 

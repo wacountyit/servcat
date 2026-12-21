@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde_json::{Value as JsonValue, json};
 use servcat_model::TargetSystem;
 
-use crate::{ConnectorError, DispatchResult, TicketConnector};
+use crate::{ConnectorError, DispatchResult, TicketConnector, http_client, limits};
 
 /// GLPI REST API (`apirest.php`), session-token based. `base_url` is the
 /// GLPI root (e.g. `https://glpi.example.com`), not the `apirest.php` path
@@ -21,7 +21,7 @@ pub struct GlpiConnector {
 impl GlpiConnector {
     pub fn new(base_url: String, app_token: String, user_token: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
             app_token,
             user_token,
@@ -38,6 +38,7 @@ impl GlpiConnector {
             .get(self.api_url("initSession"))
             .header("App-Token", &self.app_token)
             .header("Authorization", format!("user_token {}", self.user_token))
+            .timeout(limits::SESSION_OPEN)
             .send()
             .await?;
 
@@ -66,6 +67,7 @@ impl GlpiConnector {
             .get(self.api_url("killSession"))
             .header("App-Token", &self.app_token)
             .header("Session-Token", session_token)
+            .timeout(limits::SESSION_CLOSE)
             .send()
             .await;
         if let Err(err) = result {

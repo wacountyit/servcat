@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde_json::{Value as JsonValue, json};
 use servcat_model::TargetSystem;
 
-use crate::{ConnectorError, DispatchResult, TicketConnector};
+use crate::{ConnectorError, DispatchResult, TicketConnector, http_client};
 
 /// Jira Cloud/Server REST API (`/rest/api/3/issue`, API-token basic auth).
 /// The rendered `field_mapping` payload is expected to already be shaped
@@ -20,7 +20,7 @@ pub struct JiraConnector {
 impl JiraConnector {
     pub fn new(base_url: String, email: String, api_token: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
             email,
             api_token,

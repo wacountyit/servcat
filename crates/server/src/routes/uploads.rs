@@ -13,6 +13,11 @@ use axum::{
 
 use crate::state::AppState;
 
+/// An SVG can carry script, which would run as this site if someone opened
+/// the file's URL directly. `sandbox` gives it an opaque origin with
+/// scripting off; as an `<img>` it still renders, inline styles included.
+const UPLOAD_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 pub async fn serve(Path(path): Path<String>, State(state): State<AppState>) -> Response {
     if path
         .split('/')
@@ -28,7 +33,15 @@ pub async fn serve(Path(path): Path<String>, State(state): State<AppState>) -> R
 
     let full_path = state.uploads_dir.join(&path);
     match tokio::fs::read(&full_path).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, content_type_for(&path))], bytes).into_response(),
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, content_type_for(&path)),
+                (header::CONTENT_SECURITY_POLICY, UPLOAD_CSP),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }

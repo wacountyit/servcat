@@ -86,7 +86,13 @@ impl SsoService {
     pub fn new(config: AzureSsoConfig) -> Self {
         Self {
             config,
-            http: reqwest::Client::new(),
+            // Sign-in waits on these calls, so Entra ID being unreachable
+            // has to surface as an error rather than a hang.
+            http: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(10))
+                .build()
+                .expect("HTTP client with static settings always builds"),
             pending_logins: Mutex::new(HashMap::new()),
             handoff_codes: Mutex::new(HashMap::new()),
             jwks_cache: Mutex::new(None),

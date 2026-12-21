@@ -75,6 +75,16 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   access controls and backups as your actual protection against a
   compromised admin account editing history directly.
 
+**Browser hardening**
+
+- Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` whenever
+  `APP_BASE_URL` is https (override with `COOKIE_SECURE`).
+- Every response carries a Content-Security-Policy (own scripts only, no
+  framing), `X-Content-Type-Options`, `X-Frame-Options` and
+  `Referrer-Policy` (`crates/server/src/routes/mod.rs`). HSTS is not sent by
+  the app; set it at the TLS-terminating proxy once HTTPS is permanent.
+- The post-login `next` destination is limited to paths on this site.
+
 **Network surface**
 
 - CORS defaults to allowing no cross-origin browser access at all unless
@@ -88,7 +98,10 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   (`crates/server/src/uploads.rs`), and are served back by a small
   handler that rejects `..`/empty path segments
   (`crates/server/src/routes/uploads.rs`) rather than a general-purpose
-  static file server.
+  static file server. They are served with a sandboxing CSP, so script
+  inside an uploaded SVG can't run as this site.
+- Calls to ticketing systems and Entra ID have connect and overall timeouts,
+  so an unresponsive one fails the request instead of hanging it.
 
 **Known gaps (not yet built)**
 
@@ -123,6 +136,8 @@ Work through this before exposing a deployment beyond your own machine:
 - [ ] Terminate TLS in front of this app (Caddy via `install.sh`, or your
       own reverse proxy) before it's reachable outside `localhost`.
       Required for Entra ID's redirect URI regardless.
+- [ ] Set `APP_BASE_URL` to the real `https://` address, so session cookies
+      are marked `Secure` (startup logs a warning when they aren't).
 - [ ] Set `CORS_ALLOWED_ORIGINS` to your actual frontend origin(s) only,
       never a wildcard.
 - [ ] Let `install.sh` generate `JWT_SIGNING_SECRET` and the database

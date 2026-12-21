@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 use servcat_model::TargetSystem;
 
-use crate::{ConnectorError, DispatchResult, TicketConnector};
+use crate::{ConnectorError, DispatchResult, TicketConnector, http_client};
 
 /// Freshservice REST API v2 (`/api/v2/tickets`, API-key basic auth with a
 /// dummy password, per Freshservice's docs). The rendered `field_mapping`
@@ -19,7 +19,7 @@ pub struct FreshserviceConnector {
 impl FreshserviceConnector {
     pub fn new(base_url: String, api_key: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
         }
