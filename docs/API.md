@@ -1,9 +1,9 @@
 # API reference
 
 The JSON API lives under `/api`, relative to `SERVER_BIND_ADDR` (Docker: the
-host port from `.env`'s `APP_PORT`) -- `/health` and `/uploads/{*path}` are
-the only exceptions, kept unprefixed for the Docker healthcheck and simple
-asset URLs. Auth-protected routes take a `Bearer` access token; admin-only
+host port from `.env`'s `APP_PORT`) -- `/health`,
+`/health/ready`, `/metrics` and `/uploads/{*path}` are the only exceptions,
+kept unprefixed for monitoring and simple asset URLs. Auth-protected routes take a `Bearer` access token; admin-only
 routes additionally require the `admin` role. The web UI (see
 [FEATURES.md](../FEATURES.md)) is a separate set of page routes at the site root that authenticate
 via a session cookie instead, and isn't listed here.
@@ -11,6 +11,8 @@ via a session cookie instead, and isn't listed here.
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/health` | none | liveness check |
+| GET | `/health/ready` | none | `503` unless the database is reachable and migrated |
+| GET | `/metrics` | `METRICS_TOKEN` | Prometheus metrics; `404` unless the token is set |
 | GET | `/api/config` | none | org name, seal, `allow_local_signup`, `sso_enabled`, `sso_only` |
 | GET | `/uploads/{*path}` | none | serves uploaded org/department seals (never `intake/` attachments) |
 | POST | `/api/auth/login` | none | local email/password login; `429` with `Retry-After` after too many failures |
@@ -88,6 +90,8 @@ via a session cookie instead, and isn't listed here.
 | POST | `/api/admin/connections/{id}/enable`, `.../disable` | admin | turn it on or off; 409 while a workflow sends to it |
 | POST | `/api/hooks/connections/{id}` | signature | webhooks for a connection set up in ServCat, signed with its own secret |
 | POST | `/api/hooks/{target}` | signature | webhooks from `jira`, `freshservice` or `webhook`; 404 unless its secret is set |
+| GET/PUT | `/api/admin/retention` | admin | months to keep each kind of request, and what's on hold; saving rules that would clear something now returns `409` unless `"confirm": true` |
+| PUT/DELETE | `/api/instances/{id}/hold` | admin | keep a request whatever the rules say: `{"reason"}`; or let it go |
 | GET | `/api/audit-log` | admin | paginated audit trail, newest first (`?page=`, `?page_size=`; filters `actor` (user id or `system`), `action` (exact, or `approval.*`), `entity_type`, `entity_id`, `from`, `to` as `YYYY-MM-DD`) |
 | GET | `/api/audit-log/check` | admin | check for tampering: `problem_count`, `problems`, and the `latest` entry's `seq` and `hash` |
 

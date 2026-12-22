@@ -20,9 +20,11 @@ mod intake_files;
 #[cfg(test)]
 mod integration_tests;
 mod login_limit;
+mod metrics;
 mod orchestrator;
 mod request_mail;
 mod request_ops;
+mod retention;
 mod routes;
 mod routing_admin;
 mod self_help;
@@ -57,11 +59,16 @@ async fn main() -> anyhow::Result<()> {
     // process environment variables instead.
     let _ = dotenvy::dotenv();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
+    let log = tracing_subscriber::fmt().with_env_filter(
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+    );
+    match std::env::var("LOG_FORMAT").as_deref() {
+        // One object per line, with the message's own fields at the top.
+        Ok("json") => log.json().flatten_event(true).init(),
+        Ok("" | "text") | Err(_) => log.init(),
+        Ok(other) => anyhow::bail!("invalid LOG_FORMAT '{other}' (expected text or json)"),
+    }
+    metrics::start();
 
     let config = Arc::new(AppConfig::from_env()?);
     let pool = servcat_db::connect_and_migrate(&config.database_url).await?;
@@ -126,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
         notifier,
         mailer,
         uploads_dir: config.uploads_dir.clone(),
+        metrics: Default::default(),
         audit_watch: Default::default(),
         sso: config
             .sso
@@ -149,6 +157,7 @@ async fn main() -> anyhow::Result<()> {
     dispatch::spawn(state.clone(), Duration::from_secs(15));
 
     connections::spawn(state.clone());
+    connections::spawn_reload(state.clone());
 
     status_sync::spawn(state.clone(), Duration::from_secs(15));
 
@@ -157,6 +166,8 @@ async fn main() -> anyhow::Result<()> {
     directory::spawn(state.clone(), Duration::from_secs(5 * 60));
 
     login_limit::spawn_cleanup(state.clone());
+
+    retention::spawn(state.clone(), Duration::from_secs(60 * 60));
 
     audit_check::spawn(state.clone(), Duration::from_secs(24 * 60 * 60));
 

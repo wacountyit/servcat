@@ -105,11 +105,13 @@ services:
       SEND_COMMENTS_TO_TICKETS: ${SEND_COMMENTS_TO_TICKETS:-}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-}
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
       RUST_LOG: ${RUST_LOG:-info,servcat=debug,sqlx=warn}
     volumes:
       - servcat_uploads:/app/data/uploads
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/ready"]
       interval: 10s
       timeout: 5s
       retries: 5

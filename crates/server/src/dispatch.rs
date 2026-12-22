@@ -67,6 +67,8 @@ pub async fn run_once(state: &AppState) -> Result<(), ApiError> {
         if due.is_empty() {
             break;
         }
+        // One of them may use a connection just set up on another copy.
+        state.connectors.reload(&state.pool).await?;
         let mut attempts = JoinSet::new();
         for id in due {
             let state = state.clone();
@@ -120,7 +122,18 @@ async fn attempt(state: &AppState, id: Uuid) -> Result<(), ApiError> {
     let Some(ticket) = tickets::claim(&state.pool, id, LEASE_SECONDS).await? else {
         return Ok(());
     };
-    match send(state, &ticket).await {
+    let started = Instant::now();
+    let sent = send(state, &ticket).await;
+    let result = match &sent {
+        Ok(_) => "sent",
+        Err(f) if f.retryable && ticket.attempts < MAX_ATTEMPTS => "retry",
+        Err(_) => "failed",
+    };
+    let target = ticket.target_system.map_or("none", |t| t.as_str());
+    state
+        .metrics
+        .ticket_attempt(target, result, started.elapsed());
+    match sent {
         Ok(sent) => {
             tickets::mark_sent(
                 &state.pool,
@@ -275,6 +288,10 @@ async fn notify_failures(state: &AppState) -> Result<(), ApiError> {
     }
     let mut lines = Vec::new();
     for ticket in &failures {
+        // Marked first: a mail server that hangs must not cause repeats.
+        if !tickets::mark_failure_notified(&state.pool, ticket.id).await? {
+            continue;
+        }
         lines.push(format!(
             "{}: {}",
             describe_request(state, ticket).await?,
@@ -286,9 +303,8 @@ async fn notify_failures(state: &AppState) -> Result<(), ApiError> {
         .into_iter()
         .filter(|u| u.roles.has(Role::Admin))
         .collect();
-    // Marked first: a mail server that hangs must not cause repeats.
-    for ticket in &failures {
-        tickets::mark_failure_notified(&state.pool, ticket.id).await?;
+    if lines.is_empty() {
+        return Ok(());
     }
     for admin in &admins {
         state

@@ -522,17 +522,41 @@
       } else {
         steps.forEach(function (step, i) {
           stepsListEl.appendChild(buildStepCard(step, i));
-          if (i < steps.length - 1) {
-            var edge = findConnectingEdge(step, steps[i + 1].id);
-            if (edge) stepsListEl.appendChild(buildConnector(edge));
-          }
         });
+        drawConnectors();
       }
     });
+    renderRest();
+  }
 
+  // What typing in a text box can change elsewhere: how other steps show this
+  // one. The cards themselves stay, because typing ends when the person
+  // clicks on something else, and replacing that would lose the click.
+  function afterTyping() {
+    steps.forEach(function (step) {
+      var card = stepsListEl.querySelector('[data-uid="' + step._uid + '"]');
+      REF_FIELDS.forEach(function (field) {
+        var select = card.querySelector('select[data-field="' + field + '"]');
+        if (select) select.innerHTML = refOptions(step[field]);
+      });
+    });
+    drawConnectors();
+    renderRest();
+  }
+
+  function renderRest() {
     refreshFieldKeysDatalist();
     syncGraphTextarea();
     renderValidationStatus();
+  }
+
+  function drawConnectors() {
+    stepsListEl.querySelectorAll('.wf-connector').forEach(function (el) { el.remove(); });
+    steps.slice(0, -1).forEach(function (step, i) {
+      var edge = findConnectingEdge(step, steps[i + 1].id);
+      if (!edge) return;
+      stepsListEl.querySelector('[data-uid="' + step._uid + '"]').after(buildConnector(edge));
+    });
   }
 
   // The edge (if any) from `step` that leads directly into `nextId` -- used
@@ -560,6 +584,11 @@
     return wrap;
   }
 
+  // A symbol's name, for the mouse and for screen readers.
+  function named(name) {
+    return 'title="' + name + '" aria-label="' + name + '"';
+  }
+
   function buildStepCard(step, index) {
     var div = document.createElement('div');
     div.className = 'wf-step-card wf-step-' + step.kind + (step._collapsed ? ' wf-step-collapsed' : '');
@@ -572,19 +601,19 @@
     div.innerHTML =
       '<div class="wf-step-header">' +
       '<button type="button" class="wf-icon-btn" data-action="toggle-collapse" ' +
-      'aria-expanded="' + (!step._collapsed) + '" title="' + (step._collapsed ? 'Expand step' : 'Collapse step') + '">' +
+      'aria-expanded="' + (!step._collapsed) + '" ' + named(step._collapsed ? 'Expand step' : 'Collapse step') + '>' +
       (step._collapsed ? '▸' : '▾') + '</button>' +
       '<span class="wf-step-badge">' + escapeHtml(STEP_KIND_LABELS[step.kind]) + '</span>' +
       '<input type="text" data-field="label" value="' + escapeHtml(step.label) +
       '" placeholder="Step label" aria-label="Step label">' +
-      '<button type="button" class="wf-icon-btn" data-action="move-up" title="Move up"' +
+      '<button type="button" class="wf-icon-btn" data-action="move-up" ' + named('Move up') +
       (isFirst ? ' disabled' : '') + '>↑</button>' +
-      '<button type="button" class="wf-icon-btn" data-action="move-down" title="Move down"' +
+      '<button type="button" class="wf-icon-btn" data-action="move-down" ' + named('Move down') +
       (isLast ? ' disabled' : '') + '>↓</button>' +
       '<button type="button" class="wf-icon-btn wf-entry-star' + (isEntry ? ' is-entry' : '') + '" ' +
-      'data-action="set-entry" title="' + (isEntry ? 'Entry step' : 'Set as entry step') + '">' +
+      'data-action="set-entry" ' + named(isEntry ? 'Entry step' : 'Set as entry step') + '>' +
       (isEntry ? '★' : '☆') + '</button>' +
-      '<button type="button" class="wf-icon-btn wf-step-delete" data-action="delete-step" title="Delete step">✕</button>' +
+      '<button type="button" class="wf-icon-btn wf-step-delete" data-action="delete-step" ' + named('Delete step') + '>✕</button>' +
       '</div>' +
       '<div class="wf-step-body">' +
       '<label class="wf-form-group">Step ID<input type="text" data-field="id" value="' + escapeHtml(step.id) + '"></label>' +
@@ -750,19 +779,21 @@
   }
 
   function buildRefSelect(step, fieldName, labelText) {
-    var current = step[fieldName];
+    return '<label class="wf-form-group">' + escapeHtml(labelText) + '<select data-field="' + fieldName + '">' +
+      refOptions(step[fieldName]) + '</select></label>';
+  }
+
+  function refOptions(current) {
     var exists = steps.some(function (s) { return s.id === current; });
     var options = '<option value="">-- choose --</option>';
     if (current && !exists) {
       options += '<option value="' + escapeHtml(current) + '" selected>(missing) ' + escapeHtml(current) + '</option>';
     }
-    options += steps.filter(function (s) { return !!s.id; }).map(function (s) {
+    return options + steps.filter(function (s) { return !!s.id; }).map(function (s) {
       var text = s.id + (s.label ? ' — ' + s.label : '');
       return '<option value="' + escapeHtml(s.id) + '"' + (s.id === current ? ' selected' : '') + '>' +
         escapeHtml(text) + '</option>';
     }).join('');
-    return '<label class="wf-form-group">' + escapeHtml(labelText) + '<select data-field="' + fieldName + '">' +
-      options + '</select></label>';
   }
 
   function opt(value, current, text) {
@@ -812,7 +843,12 @@
     } else {
       step[field] = target.value;
     }
-    renderAll();
+    if (target.matches('input:not([type="checkbox"]), textarea')) {
+      if (field === 'id') target.value = step.id;
+      afterTyping();
+    } else {
+      renderAll();
+    }
   }
 
   function commitIdChange(step, newId) {

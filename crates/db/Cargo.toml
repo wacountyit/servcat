@@ -16,3 +16,6 @@ tracing.workspace = true
 sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["time"] }

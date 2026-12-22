@@ -146,11 +146,61 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   actually reaching anyone -- a missed or bounced email doesn't block an
   approver from acting via the in-app `/approvals` inbox, but there's also
   no delivery/bounce tracking to audit approver awareness against.
-- The SSO pending-login and one-time handoff-code state is in-process
-  memory, not shared storage. This is fine for the single-`app`-replica
-  topology this repo ships (`docker-compose.yml`), but would need to move
-  to shared storage before running multiple replicas behind a load
-  balancer; see "Known constraint" in ARCHITECTURE.md.
+- A backup holds everything people wrote and attached, unencrypted. Its files
+  are readable only by the user who made them; protect copies as you do the
+  server.
+
+**Releases**
+
+- Docker images and release files are built by GitHub Actions only after the
+  server's tests pass, and signed with the workflow's own identity
+  ([Sigstore](https://www.sigstore.dev/), no stored key). To check an image
+  with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+  ```
+  cosign verify ghcr.io/wacountyit/servcat:latest \
+    --certificate-identity-regexp '^https://github.com/wacountyit/servcat/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  ```
+
+  For a release, use `cosign verify-blob` with the same two options and
+  `--bundle SHA256SUMS.sigstore.json SHA256SUMS`, then `sha256sum -c SHA256SUMS`.
+- Each comes with a list of what's in it (SBOM). Dependencies are checked for
+  known vulnerabilities weekly and on every change; the ones that don't
+  affect ServCat are listed with the reason in `.cargo/audit.toml`.
+
+## Backups
+
+`scripts/backup-db.sh` saves the database and the uploaded files to
+`/var/backups/servcat` and keeps the newest 14 of each.
+`scripts/check-backup.sh` restores the newest into a temporary database with
+no network, and fails if it's damaged, incomplete, missing an attachment, or
+over 48 hours old.
+
+To back up every night and check every Sunday (change the path in the two
+`.service` files first if ServCat isn't in `/srv/docker/servcat`):
+
+```
+sudo cp deploy/systemd/servcat-backup* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now servcat-backup.timer servcat-backup-check.timer
+sudo systemctl start servcat-backup.service servcat-backup-check.service
+journalctl -u servcat-backup -u servcat-backup-check
+```
+
+- **Copy the backups to another machine.** These are on the same disk as the
+  database.
+- **Keep `.env` somewhere safe too, but not with the backups.** Without
+  `JWT_SIGNING_SECRET` (and `AUDIT_LOG_KEY` and `CONNECTOR_KEY`, if set),
+  saved connections can't be read and the audit log check fails.
+- A failed run shows in `systemctl --failed`. Add an `OnFailure=` unit if you
+  want to be told.
+- To change a setting, such as `BACKUP_DIR` or `BACKUP_KEEP`, use
+  `sudo systemctl edit servcat-backup` and add `Environment=BACKUP_KEEP=30`
+  under `[Service]`.
+
+To restore, run `sudo scripts/restore-db.sh <path to the .sql.xz file>`. It
+stops ServCat, replaces the database and uploaded files, and starts it again.
 
 ## Production hardening checklist
 
@@ -195,8 +245,10 @@ Work through this before exposing a deployment beyond your own machine:
       needs the [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit)
       plugin or something in front of it. For an internal tool, keeping it
       on your network or VPN is simpler and safer.
-- [ ] Put `scripts/backup-db.sh` on a schedule (cron/systemd timer) and
-      actually run `scripts/restore-db.sh` against a test database at
-      least once before you need it for real.
+- [ ] [Schedule backups](#backups), copy them to another machine, and see
+      the check pass once.
+- [ ] Agree on `/admin/retention` with your records officer.
+- [ ] Keep `/metrics` for your monitoring only, even with its token: block it
+      at the proxy if the site is public.
 - [ ] Review "Known limitations" in [FEATURES.md](FEATURES.md) before
       depending on any of it operationally.

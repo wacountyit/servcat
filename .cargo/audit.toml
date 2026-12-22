@@ -1,0 +1,12 @@
+# Read by `cargo audit`, here and in .github/workflows/audit.yml. Each entry
+# needs a reason it doesn't affect ServCat.
+[advisories]
+ignore = [
+    # rsa: recovering a private key from decryption timing. ServCat has no RSA
+    # private key: sqlx only encrypts the database password with the server's
+    # public one. No fixed version of the 0.9 series exists.
+    "RUSTSEC-2023-0071",
+    # libsqlite3-sys: only in Cargo.lock, as an option of sqlx that's off.
+    # `cargo tree -i libsqlite3-sys --target all` shows it's never built.
+    "RUSTSEC-2026-0459",
+]

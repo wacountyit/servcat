@@ -117,6 +117,26 @@ pub async fn last_run(pool: &Pool) -> Result<Option<DirectorySyncRun>, DbError> 
     )
 }
 
+pub async fn preview(pool: &Pool) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT plan_json FROM directory_preview WHERE id = 1")
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn set_preview(pool: &Pool, plan_json: Option<&str>) -> Result<(), DbError> {
+    match plan_json {
+        Some(plan) => {
+            sqlx::query("REPLACE INTO directory_preview (id, plan_json) VALUES (1, ?)").bind(plan)
+        }
+        None => sqlx::query("DELETE FROM directory_preview"),
+    }
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// The latest that got as far as working out what to do.
 pub async fn last_run_with_plan(pool: &Pool) -> Result<Option<DirectorySyncRun>, DbError> {
     Ok(sqlx::query_as(&format!(

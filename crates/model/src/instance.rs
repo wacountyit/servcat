@@ -117,6 +117,11 @@ pub struct WorkflowInstance {
     /// Set while an approver waits for the requester to answer a question.
     pub info_requested_at: Option<Timestamp>,
     pub info_requested_by: Option<Id>,
+    /// When its answers, files and comments were deleted (`RetentionRules`).
+    pub purged_at: Option<Timestamp>,
+    /// Why it's exempt from that. Not for the requester to see.
+    #[serde(skip_serializing, default)]
+    pub hold_reason: Option<String>,
 }
 
 /// Which requests to list; `None` everywhere means all of them.

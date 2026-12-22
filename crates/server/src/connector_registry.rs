@@ -187,6 +187,8 @@ pub struct ConnectorRegistry {
     builtin: Vec<Connection>,
     /// Oldest first.
     saved: RwLock<Vec<Connection>>,
+    /// What `saved` was made from.
+    rows: RwLock<Vec<repo::ConnectorRow>>,
     health: RwLock<HashMap<(TargetSystem, Option<Uuid>), Health>>,
     pub egress: Egress,
     vault: Vault,
@@ -254,17 +256,23 @@ impl ConnectorRegistry {
         Self {
             builtin,
             saved: Default::default(),
+            rows: Default::default(),
             health: Default::default(),
             egress: Egress::new(config.allowed_hosts.clone()),
             vault: Vault::new(&config.key),
         }
     }
 
-    /// Reads the saved connections again, after one has changed.
+    /// Reads the saved connections again, in case one has changed here or on
+    /// another copy of the server.
     pub async fn reload(&self, pool: &Pool) -> Result<(), ApiError> {
-        let saved = repo::list(pool)
-            .await?
-            .into_iter()
+        let rows = repo::list(pool).await?;
+        if rows == *self.rows.read().unwrap() {
+            return Ok(());
+        }
+        let saved = rows
+            .iter()
+            .cloned()
             .map(|row| {
                 let settings = self.vault.open(row.id, &row.config_enc);
                 let connector = match &settings {
@@ -290,6 +298,7 @@ impl ConnectorRegistry {
             })
             .collect();
         *self.saved.write().unwrap() = saved;
+        *self.rows.write().unwrap() = rows;
         Ok(())
     }
 

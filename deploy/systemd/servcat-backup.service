@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up ServCat
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/docker/servcat/scripts/backup-db.sh

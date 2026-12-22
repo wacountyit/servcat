@@ -23,6 +23,25 @@
 scripts in a headless Chrome or Chromium (`CHROME` sets which). The page is
 `crates/server/tests-ui/editor.html`. CI runs it in the `ui` job.
 
+### Browser and accessibility tests
+
+`e2e/` drives a real browser with Playwright: building a workflow, requesting
+the service, approving it and the ticket arriving; the self-help steps, also
+by keyboard and without JavaScript; and
+[axe-core](https://github.com/dequelabs/axe-core) on every main page, light
+and dark. Give `scripts/test-e2e.sh` an empty database:
+
+```
+docker exec servcat-test-db mariadb -uroot -ptestroot -e 'CREATE DATABASE servcat_e2e'
+E2E_DOCKER=1 E2E_DATABASE_URL=mysql://root:testroot@127.0.0.1:33307/servcat_e2e scripts/test-e2e.sh
+```
+
+`E2E_DOCKER=1` uses Playwright's container (Linux, a 3.6 GB download).
+Without it you need Node 22, and `npx playwright install chromium` in `e2e/`
+once. CI runs them in the `e2e` job. Axe finds only some accessibility
+problems, so the by-hand checks below still matter. ServCat itself needs no
+Node.
+
 ### Database-backed integration tests
 
 `crates/server/src/integration_tests/` drives the real router (JSON API and
@@ -43,6 +62,15 @@ routing problem's specific code, delegates, reminders, rejection, nobody
 approving their own request, child requests from a new-hire form),
 multi-role permissions on every admin API route and page, role-change
 guards, and users/roles surviving migrations 0014-0016 up, down, and up.
+
+`crates/db/tests/` and `crates/approvals/tests/` do the same one level down:
+claims that only one worker can win, locks, limits, retention, and who gets
+asked to approve. `crates/approvals/tests/email.rs` reads the emails a small
+stand-in mail server receives, and needs no database.
+
+They also cover retention (`retention.rs`): what's cleared and kept, holds,
+and confirmation; and running it (`operations.rs`): readiness, metrics, and
+several copies sharing the work.
 
 They also cover workflow versions (`authoring.rs`: running requests keep
 theirs, simultaneous saves, what can't be published), connections
@@ -79,7 +107,7 @@ gated), the deflection report, group validation and `show_if`, file uploads
 attestation in every connector's dispatched payload, the no-JS checklist
 and intake flows, the admin checklist editor, seeding idempotency and the
 upgrade path for existing installs, and the New Employee form end to end.
-CI runs them in the `integration` job.
+CI runs them in the `integration` job, and so do releases and image builds.
 
 Migrations 0011+ are reversible; to check a round trip by hand against a
 scratch database, apply every `*.sql` except `*.down.sql` in order, then the
@@ -115,10 +143,11 @@ API; there is no frontend in this repo yet to click through.
 - [ ] `scripts/migrate.sh info` reports all migrations applied; run it
       against a fresh database too, to confirm they apply cleanly in
       order from empty.
-- [ ] `scripts/backup-db.sh` produces a `.sql.xz` file, and
-      `scripts/restore-db.sh` against a scratch database actually restores
-      it. Don't wait until a real incident to find out the restore path is
-      broken.
+- [ ] `scripts/backup-db.sh` makes two files, `scripts/check-backup.sh` says
+      OK, and `scripts/restore-db.sh` on a test copy brings back a deleted
+      request and its attachment.
+- [ ] After enabling the timers, `systemctl list-timers 'servcat*'` shows
+      both, and starting each service by hand succeeds.
 - [ ] From a second machine on the same network, confirm the app is
       reachable on the host's real IP and port (not just `localhost`); if
       not, check the host firewall (see the port-forwarding note in
@@ -239,6 +268,13 @@ API; there is no frontend in this repo yet to click through.
 - [ ] Sign in with Microsoft as an admin *before* turning it on.
 - [ ] Mark an emergency admin, turn it on, and check that Microsoft sign-in
       works, an ordinary password doesn't, and the emergency one does.
+
+### Retention (on a test copy)
+
+- [ ] Set a rule that covers an old request: it asks first, says how many,
+      and within the hour the request shows only what's meant to be kept, and
+      its attachment is gone from the uploads folder.
+- [ ] One on hold is untouched.
 
 ### Workflow lifecycle
 

@@ -9,6 +9,8 @@
   --accent: #2f5fd7;
   --accent-contrast: #ffffff;
   --danger: #c62828;
+  /* Behind white text, in both themes. */
+  --danger-solid: #c62828;
   --danger-bg: #fdecea;
   --success: #1e7e34;
   --success-bg: #eaf7ec;
@@ -200,7 +202,7 @@ button.primary, a.primary, input[type="submit"] {
   text-decoration: none;
   display: inline-block;
 }
-button.danger { background: var(--danger); border-color: var(--danger); color: #fff; cursor: pointer; }
+button.danger { background: var(--danger-solid); border-color: var(--danger-solid); color: #fff; cursor: pointer; }
 a.button-secondary { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 td .button-secondary, td .row-form button:not(.link-button), td.row-form button { padding: 4px 8px; font-size: 0.85rem; }
 button.secondary, a.button-secondary { background: var(--surface); cursor: pointer; text-decoration: none; color: var(--text); display: inline-block; }
@@ -209,6 +211,7 @@ button.secondary, a.button-secondary { background: var(--surface); cursor: point
 .alert-error { background: var(--danger-bg); color: var(--danger); }
 .alert-success { background: var(--success-bg); color: var(--success); }
 .alert-warning { background: var(--warning-bg); color: var(--warning); }
+.alert a:not([class]) { color: inherit; }
 
 .hint { color: var(--text-muted); font-size: 0.85rem; }
 
@@ -304,7 +307,7 @@ button.secondary, a.button-secondary { background: var(--surface); cursor: point
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  color: var(--text-muted);
+  color: var(--text);
   white-space: nowrap;
 }
 .wf-step-header input[data-field="label"] {
@@ -477,7 +480,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   padding: 0 6px;
   margin-left: 4px;
   border-radius: 999px;
-  background: var(--danger);
+  background: var(--danger-solid);
   color: #fff;
   font-size: 0.75rem;
   font-weight: 700;
@@ -510,6 +513,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .timeline li:last-child::before { background: var(--accent); }
 .timeline p { margin: 0; }
 .timeline .message { margin-top: 4px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.inline-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inline-field input { width: 7rem; }
 .withdraw { margin-top: var(--space-4); }
 .withdraw form { margin-top: var(--space-2); }
 .request-table td { vertical-align: top; }
@@ -534,7 +539,9 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     --text-muted: #9aa3ad;
     --accent: #5b84e6;
     --accent-contrast: #0d1117;
+    --danger: #f59a93;
     --danger-bg: #3a1f1f;
+    --success: #7fcf97;
     --success-bg: #1c2f22;
     --warning: #e0b039;
     --warning-bg: #4a3a17;

@@ -50,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         .route("/requests/{id}/files/{upload_id}", get(download_file))
         .route("/requests/{id}/comments", post(comment))
         .route("/requests/{id}/withdraw", post(withdraw))
+        .route("/requests/{id}/hold", post(hold))
 }
 
 const PAGE_SIZE: i64 = 25;
@@ -389,6 +390,11 @@ struct RequestDetailTemplate {
     can_withdraw: bool,
     /// What withdrawing will do, before it's done.
     withdraw_hint: &'static str,
+    /// When it was cleared under the retention rules.
+    purged: Option<String>,
+    can_hold: bool,
+    /// Shown to staff: why it's exempt from those.
+    hold_reason: Option<String>,
 }
 
 struct WithIt {
@@ -597,7 +603,10 @@ async fn render_request(
 
     // A queued ticket normally goes out within a second or two; reload to
     // show it. Not for one that's being retried, which could take hours.
-    let can_comment = instance.submitted_at.is_some();
+    let can_comment = instance.submitted_at.is_some() && instance.purged_at.is_none();
+    let purged = instance.purged_at.map(|at| layout.format_local(&at));
+    let can_hold = user.is_admin() && instance.purged_at.is_none();
+    let hold_reason = instance.hold_reason.clone().filter(|_| is_staff);
     let refresh = instance.status == InstanceStatus::Submitting
         && ticket.as_ref().is_some_and(|t| t.last_error.is_none());
 
@@ -628,6 +637,9 @@ async fn render_request(
             can_comment,
             can_withdraw,
             withdraw_hint,
+            purged,
+            can_hold,
+            hold_reason,
         }),
     )
         .into_response();
@@ -856,4 +868,23 @@ async fn withdraw(
 ) -> Result<Response, WebError> {
     request_ops::withdraw(&state, &user, id, form.reason.as_deref()).await?;
     Ok(Redirect::to(&format!("/requests/{id}")).into_response())
+}
+
+#[derive(Deserialize)]
+struct HoldForm {
+    /// Missing to release it.
+    reason: Option<String>,
+}
+
+async fn hold(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Path(id): Path<Uuid>,
+    Form(form): Form<HoldForm>,
+) -> Result<Response, WebError> {
+    if !user.is_admin() {
+        return Err(ApiError::Forbidden.into());
+    }
+    crate::retention::set_hold(&state, &user, id, form.reason.as_deref()).await?;
+    Ok(Redirect::to(&format!("/requests/{id}#hold")).into_response())
 }

@@ -12,7 +12,7 @@ use crate::{DbError, Pool, escape_like};
 const SELECT: &str = "SELECT id, workflow_definition_id, catalog_item_id, parent_instance_id, \
      requester_user_id, status, \
      current_step_id, answers_json, self_help_json, created_at, submitted_at, updated_at, \
-     completed_at, info_requested_at, info_requested_by \
+     completed_at, info_requested_at, info_requested_by, purged_at, hold_reason \
      FROM workflow_instances";
 
 pub async fn create(

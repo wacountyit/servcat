@@ -6,6 +6,7 @@ mod connections;
 mod departments;
 mod directory;
 mod dispatch;
+mod retention;
 mod routing;
 mod settings;
 mod users;
@@ -22,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .merge(connections::routes())
         .merge(departments::routes())
         .merge(directory::routes())
+        .merge(retention::routes())
         .merge(settings::routes())
         .merge(workflows::routes())
         .merge(catalog::routes())

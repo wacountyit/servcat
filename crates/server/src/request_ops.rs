@@ -75,6 +75,11 @@ pub async fn comment(state: &AppState, user: &User, id: Uuid, text: &str) -> Res
             "this request hasn't been submitted yet".into(),
         ));
     }
+    if instance.purged_at.is_some() {
+        return Err(ApiError::Conflict(
+            "this request is too old to comment on".into(),
+        ));
+    }
     let push = state.config.send_comments_to_tickets;
     let answered = instance.requester_user_id == user.id
         && instances::answer_info(&state.pool, id, user.id, text, push).await?;
@@ -135,7 +140,7 @@ pub async fn request_info(
 
 /// Whether `user` may withdraw `instance`: its requester, or an admin.
 pub fn may_withdraw(user: &User, instance: &WorkflowInstance) -> bool {
-    instance.requester_user_id == user.id || user.is_admin()
+    instance.purged_at.is_none() && (instance.requester_user_id == user.id || user.is_admin())
 }
 
 /// Whether IT can be told about a withdrawal, through a comment on the

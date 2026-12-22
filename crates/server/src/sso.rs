@@ -8,7 +8,6 @@
 //! whether a session started via SSO or local login.
 
 use std::{
-    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -17,28 +16,18 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use rand::RngCore;
 use serde::Deserialize;
+use servcat_db::{Pool, repositories::sso_pending};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{config::AzureSsoConfig, error::ApiError};
 
-const PENDING_LOGIN_TTL: Duration = Duration::from_secs(10 * 60);
-const HANDOFF_CODE_TTL: Duration = Duration::from_secs(60);
+const PENDING_LOGIN_SECONDS: i64 = 10 * 60;
+const HANDOFF_CODE_SECONDS: i64 = 60;
 /// Entra ID rotates its signing keys infrequently; re-fetching at most this
 /// often avoids hammering the discovery endpoint on every login while still
 /// picking up a rotation within an hour.
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(3600);
-
-struct PendingLogin {
-    pkce_verifier: String,
-    nonce: String,
-    created_at: Instant,
-}
-
-struct HandoffCode {
-    user_id: Uuid,
-    created_at: Instant,
-}
 
 #[derive(Clone, Deserialize)]
 struct Jwk {
@@ -97,8 +86,6 @@ pub struct Memberships {
 pub struct SsoService {
     config: AzureSsoConfig,
     http: reqwest::Client,
-    pending_logins: Mutex<HashMap<String, PendingLogin>>,
-    handoff_codes: Mutex<HashMap<String, HandoffCode>>,
     jwks_cache: Mutex<Option<(Instant, Vec<Jwk>)>>,
 }
 
@@ -113,8 +100,6 @@ impl SsoService {
                 .timeout(Duration::from_secs(10))
                 .build()
                 .expect("HTTP client with static settings always builds"),
-            pending_logins: Mutex::new(HashMap::new()),
-            handoff_codes: Mutex::new(HashMap::new()),
             jwks_cache: Mutex::new(None),
         }
     }
@@ -151,24 +136,20 @@ impl SsoService {
     /// Builds the URL to send the browser to, recording the PKCE verifier
     /// and nonce (keyed by the CSRF `state`) so `complete_login` can
     /// validate the callback actually belongs to this login attempt.
-    pub fn begin_login(&self) -> String {
+    pub async fn begin_login(&self, pool: &Pool) -> Result<String, ApiError> {
         let state = random_token(32);
         let nonce = random_token(32);
         let pkce_verifier = random_token(64);
         let pkce_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(pkce_verifier.as_bytes()));
 
-        {
-            let mut pending_logins = self.pending_logins.lock().unwrap();
-            sweep_expired(&mut pending_logins, PENDING_LOGIN_TTL, |p| p.created_at);
-            pending_logins.insert(
-                state.clone(),
-                PendingLogin {
-                    pkce_verifier,
-                    nonce: nonce.clone(),
-                    created_at: Instant::now(),
-                },
-            );
-        }
+        sso_pending::add_login(
+            pool,
+            &fingerprint(&state),
+            &pkce_verifier,
+            &nonce,
+            PENDING_LOGIN_SECONDS,
+        )
+        .await?;
 
         let mut url =
             url::Url::parse(&self.authorize_endpoint()).expect("static authorize URL is valid");
@@ -182,7 +163,7 @@ impl SsoService {
             .append_pair("nonce", &nonce)
             .append_pair("code_challenge", &pkce_challenge)
             .append_pair("code_challenge_method", "S256");
-        url.into()
+        Ok(url.into())
     }
 
     /// Exchanges the authorization `code` for an ID token, validates it
@@ -190,16 +171,15 @@ impl SsoService {
     /// `state`'s pending login), and returns the caller's identity.
     pub async fn complete_login(
         &self,
+        pool: &Pool,
         code: &str,
         state: &str,
     ) -> Result<AuthenticatedIdentity, ApiError> {
-        let pending = {
-            let mut pending_logins = self.pending_logins.lock().unwrap();
-            sweep_expired(&mut pending_logins, PENDING_LOGIN_TTL, |p| p.created_at);
-            pending_logins.remove(state).ok_or_else(|| {
+        let (pkce_verifier, nonce) = sso_pending::take_login(pool, &fingerprint(state))
+            .await?
+            .ok_or_else(|| {
                 ApiError::BadRequest("sign-in session expired or invalid; please try again".into())
-            })?
-        };
+            })?;
 
         let params = [
             ("client_id", self.config.client_id.as_str()),
@@ -207,7 +187,7 @@ impl SsoService {
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", self.config.redirect_uri.as_str()),
-            ("code_verifier", pending.pkce_verifier.as_str()),
+            ("code_verifier", pkce_verifier.as_str()),
         ];
 
         let response = self
@@ -234,7 +214,7 @@ impl SsoService {
 
         let claims = self.validate_id_token(&token_response.id_token).await?;
 
-        if claims.nonce.as_deref() != Some(pending.nonce.as_str()) {
+        if claims.nonce.as_deref() != Some(nonce.as_str()) {
             tracing::error!("Entra ID token nonce did not match this login attempt");
             return Err(ApiError::Unauthorized);
         }
@@ -322,39 +302,26 @@ impl SsoService {
     /// Issues a single-use handoff code the frontend exchanges for a real
     /// token pair via `POST /auth/sso/token` -- keeps Entra ID's tokens (and
     /// ours) out of the browser's address bar/history.
-    pub fn issue_handoff_code(&self, user_id: Uuid) -> String {
+    pub async fn issue_handoff_code(&self, pool: &Pool, user_id: Uuid) -> Result<String, ApiError> {
         let code = random_token(32);
-        let mut codes = self.handoff_codes.lock().unwrap();
-        sweep_expired(&mut codes, HANDOFF_CODE_TTL, |c| c.created_at);
-        codes.insert(
-            code.clone(),
-            HandoffCode {
-                user_id,
-                created_at: Instant::now(),
-            },
-        );
-        code
+        sso_pending::add_handoff(pool, &fingerprint(&code), user_id, HANDOFF_CODE_SECONDS).await?;
+        Ok(code)
     }
 
-    pub fn redeem_handoff_code(&self, code: &str) -> Result<Uuid, ApiError> {
-        let mut codes = self.handoff_codes.lock().unwrap();
-        sweep_expired(&mut codes, HANDOFF_CODE_TTL, |c| c.created_at);
-        codes
-            .remove(code)
-            .map(|c| c.user_id)
+    pub async fn redeem_handoff_code(&self, pool: &Pool, code: &str) -> Result<Uuid, ApiError> {
+        sso_pending::take_handoff(pool, &fingerprint(code))
+            .await?
             .ok_or(ApiError::Unauthorized)
     }
+}
+
+/// How a secret the browser holds is stored.
+fn fingerprint(secret: &str) -> Vec<u8> {
+    Sha256::digest(secret.as_bytes()).to_vec()
 }
 
 fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand::thread_rng().fill_bytes(&mut buf);
     URL_SAFE_NO_PAD.encode(buf)
-}
-
-fn sweep_expired<K, V>(map: &mut HashMap<K, V>, ttl: Duration, created_at: impl Fn(&V) -> Instant)
-where
-    K: std::hash::Hash + Eq,
-{
-    map.retain(|_, v| created_at(v).elapsed() < ttl);
 }

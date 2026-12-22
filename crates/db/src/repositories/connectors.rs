@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{DbError, Pool};
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ConnectorRow {
     pub id: Uuid,
     pub name: String,

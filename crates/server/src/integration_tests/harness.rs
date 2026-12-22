@@ -173,6 +173,7 @@ impl TestApp {
             app_base_url: Some("https://servcat.example".into()),
             cookie_secure: true,
             demo_user_password: None,
+            metrics_token: None,
         };
         crate::routing_admin::ensure_default_groups(&pool)
             .await
@@ -185,6 +186,7 @@ impl TestApp {
             notifier: notifications.clone(),
             mailer: None,
             uploads_dir,
+            metrics: Default::default(),
             audit_watch: Default::default(),
             sso: None,
             directory: None,

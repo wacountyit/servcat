@@ -26,8 +26,14 @@ pub fn spawn(state: AppState, interval: Duration) -> tokio::task::JoinHandle<()>
     })
 }
 
-/// One pass; returns how many steps were reminded.
+/// One pass; returns how many steps were reminded. Does nothing if another
+/// copy of the server is at it.
 pub async fn run_once(deps: &Deps<'_>) -> Result<usize, ApiError> {
+    let ran = servcat_db::lock::with(deps.pool, "approval-reminders", 0, remind(deps)).await?;
+    ran.unwrap_or(Ok(0))
+}
+
+async fn remind(deps: &Deps<'_>) -> Result<usize, ApiError> {
     let settings = org_settings::get(deps.pool).await?;
     let cutoff =
         chrono::Utc::now() - chrono::Duration::days(settings.approval_reminder_days.max(1) as i64);

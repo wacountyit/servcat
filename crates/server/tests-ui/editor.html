@@ -107,6 +107,21 @@
   const eq = (field_key, value) => ({ op: 'equals', field_key, value });
 
   async function run() {
+    // Typing in one box doesn't replace the next one, which may be being
+    // clicked, but does update how other steps show this one.
+    const q = () => $('#wf-steps [data-uid]');
+    const nextBox = q().querySelector('[data-field="id"]');
+    set('[data-field="label"]', 'Which kind');
+    same('the next box is still there', nextBox.isConnected, true);
+    same('its name elsewhere', [...document.querySelectorAll('[data-field="on_approve"] option')].map((o) => o.textContent)
+      .includes('q — Which kind'), true);
+    set('[data-field="id"]', 'q2');
+    same('renamed', graph().entry_step_id, 'q2');
+    set('[data-field="id"]', 'b');
+    same('a taken id is refused', [nextBox.value, graph().entry_step_id], ['q2', 'q2']);
+    set('[data-field="id"]', 'q');
+    set('[data-field="label"]', 'Kind');
+
     // Everything survives a round trip, including what isn't shown.
     same('round trip', graph(), GRAPH);
     same('department head kept', $('[data-field="approver_role"]').value, 'department_head');

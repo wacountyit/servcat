@@ -8,7 +8,7 @@ use servcat_db::Pool;
 
 use crate::{
     audit_check::AuditWatch, config::AppConfig, connector_registry::ConnectorRegistry,
-    directory::Directory, sso::SsoService,
+    directory::Directory, metrics::Metrics, sso::SsoService,
 };
 
 #[derive(Clone)]
@@ -26,6 +26,7 @@ pub struct AppState {
     /// an email nothing will ever deliver.
     pub mailer: Option<Arc<Mailer>>,
     pub uploads_dir: PathBuf,
+    pub metrics: Arc<Metrics>,
     pub audit_watch: Arc<Mutex<AuditWatch>>,
     /// `None` when Entra ID SSO env vars aren't configured -- `/auth/sso/*`
     /// routes then respond 404 instead of panicking.

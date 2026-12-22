@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Retention - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Retention</h1>
+{% include "admin/_subnav.html" %}
+
+<div class="card">
+  {% if let Some(err) = error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
+  {% if saved %}<p class="alert alert-success" role="status">Saved.</p>{% endif %}
+  <p>
+    Once a request is older than this, its answers, attached files, comments and ticket text are
+    permanently deleted. What was asked for, by whom, when, who approved it, how it ended and its
+    ticket number are kept.
+  </p>
+  <p class="hint">
+    Leave a box blank to keep those requests forever. Check your organization's records
+    retention schedule first; these are not suggestions. The ticketing system's own copy,
+    backups and the audit log aren't affected.
+  </p>
+  <form method="post" action="/admin/retention" class="stacked-form">
+    {% for r in rows %}
+    <div class="field">
+      <label class="field-label" for="keep-{{ r.name }}">{{ r.label }}</label>
+      <div class="inline-field">
+        <input type="number" id="keep-{{ r.name }}" name="{{ r.name }}" value="{{ r.months }}" min="1" max="1200" step="1" placeholder="Forever" aria-describedby="keep-{{ r.name }}-hint">
+        <span class="hint" id="keep-{{ r.name }}-hint">{{ r.since }}{% if let Some(n) = r.due %} &mdash; <strong>{{ n }} to clear now</strong>{% endif %}</span>
+      </div>
+    </div>
+    {% endfor %}
+    {% if let Some(what) = confirm %}
+    <div class="alert alert-warning" role="alert">
+      <p style="margin:0 0 8px"><strong>Not saved yet.</strong> With these rules, {{ what }} would be cleared within the hour. That can't be undone.</p>
+      <label class="choice"><input type="checkbox" name="confirm" value="1" required> <span>Permanently clear {{ what }}</span></label>
+    </div>
+    {% endif %}
+    <div><button type="submit" class="{% if confirm.is_some() %}danger{% else %}primary{% endif %}">{% if confirm.is_some() %}Save and clear{% else %}Save{% endif %}</button></div>
+  </form>
+</div>
+
+<h2>On hold</h2>
+<p class="hint">Kept whatever the rules say, for example for a lawsuit, an audit or a public information request. Put a request on hold from its own page.</p>
+{% if held.is_empty() %}
+<p>No requests are on hold.</p>
+{% else %}
+<table>
+  <thead><tr><th scope="col">Request</th><th scope="col">Requester</th><th scope="col">Started</th><th scope="col">Why</th></tr></thead>
+  <tbody>
+    {% for h in held %}
+    <tr><td><a href="/requests/{{ h.request.id }}">{{ h.request.item_name }}</a></td><td>{{ h.request.requester_name }}</td><td>{{ h.started }}</td><td>{{ h.request.hold_reason }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

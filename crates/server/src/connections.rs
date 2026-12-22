@@ -21,6 +21,21 @@ const ENTITY: &str = "connector";
 /// How often connections are tried by themselves.
 pub const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 
+/// How soon a change made on one copy of the server is picked up by others.
+const RELOAD_EVERY: Duration = Duration::from_secs(30);
+
+pub fn spawn_reload(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(RELOAD_EVERY);
+        loop {
+            ticker.tick().await;
+            if let Err(err) = state.connectors.reload(&state.pool).await {
+                tracing::error!(error = %err, "rereading ticketing connections failed");
+            }
+        }
+    })
+}
+
 pub fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(CHECK_EVERY);

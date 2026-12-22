@@ -11,6 +11,8 @@ installing it, see [README.md](README.md); for how it's built,
 - [Ticket dispatch](#ticket-dispatch)
 - [After it's submitted](#after-its-submitted)
 - [Audit log](#audit-log)
+- [Retention](#retention)
+- [Monitoring](#monitoring)
 - [Signing in](#signing-in)
 - [Organization branding](#organization-branding)
 - [Known limitations](#known-limitations)
@@ -332,6 +334,62 @@ what your reverse proxy said the visitor's address was. Behind a proxy,
 `ip` is the proxy, so read `forwarded_for`. Anyone who can reach ServCat
 without going through the proxy can put anything in `forwarded_for`.
 
+## Retention
+
+`/admin/retention` sets how many months to keep requests after they close:
+one rule each for ordinary requests, troubleshooting and urgent ones, and
+one for forms that were started but never submitted. A blank rule keeps them
+forever, which is how it starts. ServCat applies the rules every hour, and
+asks before saving any that would clear something right away.
+
+- **Deleted for good**: answers, attached files, comments, approvers'
+  comments and the ticket's text.
+- **Kept**: which service, who asked, when, who approved, how it ended, and
+  the ticket number.
+- **Holds**: an admin can put a request on hold from its own page, with a
+  reason (a lawsuit, an audit, a public information request). It's kept until
+  the hold is lifted, whatever the rules say.
+- **Not touched**: the audit log, which repeats approvers' and withdrawal
+  reasons; the ticketing system's own copy; and backups, which age out by
+  themselves (`BACKUP_KEEP`). After restoring an old backup, the rules clear
+  the same requests again within the hour.
+
+Clearing, holds and rule changes are all in the audit log.
+
+**Choosing the numbers** is up to your records officer. For Texas local
+governments, these entries in TSLAC's
+[Local Schedule GR](https://www.tsl.texas.gov/slrm/localretention/schedule_gr)
+(fifth edition) look closest. No entry is titled "help desk", so have them
+confirmed, and check for a newer edition:
+
+| Entry | For | Keep |
+| --- | --- | --- |
+| GR1075-19 | Repairs and maintenance of facilities, vehicles and equipment | 2 years (the equipment's life, if it's the only repair record) |
+| GR5825-01a | Who was given access to a system | 2 years after the access or employment ends |
+| GR1050-10a | Keys and ID cards | 2 years after they expire or employment ends |
+
+The last two count from when access *ends*, which ServCat doesn't know; it
+counts from when the request closed. If ServCat holds your only record of who
+was given access, use a longer rule for ordinary requests, or put those on
+hold.
+
+## Monitoring
+
+| Address | Says |
+| --- | --- |
+| `/health` | `200` while the app is running |
+| `/health/ready` | `200` when it can also reach its database and migrations are done, otherwise `503` |
+| `/metrics` | Prometheus metrics, for whoever sends `METRICS_TOKEN` as a bearer token; `404` until you set one |
+
+Metrics cover web requests (count and time), ticket deliveries (attempts,
+failures and time), what's waiting (tickets, comments, emails, approvals)
+and for how long, open requests, and whether the audit log check found
+anything. Worth an alert: `servcat_tickets_failed > 0`,
+`servcat_ticket_queue_oldest_seconds` over an hour, and
+`servcat_audit_log_problem > 0`.
+
+`LOG_FORMAT=json` writes one JSON object per line for a log collector.
+
 ## Signing in
 
 Two ways in, both ending in the same access/refresh JWT pair:
@@ -449,6 +507,7 @@ payloads, the audit log, or anything else on-disk.
 - **Attachments in the target system**: an attached file is linked from
   the ticket body (served to staff after sign-in), not uploaded to
   Jira/GLPI/Freshservice as an attachment.
+- **Retention is per kind of request**, not per service.
 - **Comments go one way**: from ServCat to the ticket, not back.
 - **Requests from before status syncing** stay "Completed"; only tickets
   created since are followed.

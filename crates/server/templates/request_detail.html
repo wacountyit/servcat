@@ -8,6 +8,10 @@
 {% endif %}
 </p>
 
+{% if let Some(when) = purged %}
+<p class="card">The answers, files and comments on this request were deleted on {{ when }}, because it's older than your organization keeps them.</p>
+{% endif %}
+
 {% if let Some(q) = question %}
 <div class="card question" id="question">
   <h2 style="margin-top:0">{{ q.title }}</h2>
@@ -195,6 +199,27 @@
     <div><button type="submit" class="danger">Withdraw</button></div>
   </form>
 </details>
+{% endif %}
+
+{% if hold_reason.is_some() || can_hold %}
+<section id="hold">
+{% if let Some(reason) = hold_reason %}
+<div class="card">
+  <p><strong>On hold:</strong> kept whatever the retention rules say. {{ reason }}</p>
+  {% if can_hold %}<form method="post" action="/requests/{{ instance.id }}/hold"><button type="submit" class="secondary">Release hold</button></form>{% endif %}
+</div>
+{% else %}
+<details>
+  <summary>Keep this request past its retention period</summary>
+  <form method="post" action="/requests/{{ instance.id }}/hold" class="stacked-form">
+    <label>Why it has to be kept
+      <input type="text" name="reason" maxlength="500" required>
+    </label>
+    <div><button type="submit" class="secondary">Put on hold</button></div>
+  </form>
+</details>
+{% endif %}
+</section>
 {% endif %}
 
 <p class="hint"><a href="/requests">&larr; Back to my requests</a></p>

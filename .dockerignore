@@ -1,0 +1,7 @@
+# The image is built from Cargo.*, crates/ and migrations/ only. Without this,
+# secrets and gigabytes of build output are sent to Docker too.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!migrations

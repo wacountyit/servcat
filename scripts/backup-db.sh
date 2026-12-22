@@ -1,37 +1,33 @@
 #!/bin/bash
+# Backs up the database and the uploaded files (attachments and logos) to
+# BACKUP_DIR, and deletes all but the newest BACKUP_KEEP of each. Settings are
+# in backup-lib.sh. To run it every night, see "Backups" in SECURITY.md.
 set -euo pipefail
+. "$(dirname "$0")/backup-lib.sh"
+BACKUP_KEEP=${BACKUP_KEEP:-14}
+[[ $BACKUP_KEEP =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_KEEP must be a number above 0"
 
-# --- Configuration -- edit PROJECT_DIR to match where this actually lives ---
-PROJECT_DIR="/srv/docker/servcat"
-ENV_FILE="$PROJECT_DIR/.env"
-DB_CONTAINER="servcat-db"
-BACKUP_DIR="/var/backups/servcat"
-RETENTION_COUNT=14
-
+umask 077
 mkdir -p "$BACKUP_DIR"
+STAMP=$(date +"%Y-%m-%d_%H-%M-%S")
+DB_FILE="$BACKUP_DIR/servcat-$STAMP.sql.xz"
+UPLOADS_FILE="$BACKUP_DIR/servcat-$STAMP.uploads.tar.xz"
+DB_NAME=$(env_value DB_NAME)
 
-# Pull DB_NAME and DB_ROOT_PASS out of .env without exporting every other
-# secret in that file into this script's environment.
-DB_NAME=$(grep -E '^DB_NAME=' "$ENV_FILE" | cut -d '=' -f2-)
-DB_ROOT_PASS=$(grep -E '^DB_ROOT_PASS=' "$ENV_FILE" | cut -d '=' -f2-)
+# A backup only gets its real name once it's complete, so one that failed
+# halfway is never kept or counted.
+trap 'rm -f "$DB_FILE.partial" "$UPLOADS_FILE.partial"' EXIT
 
-TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
-BACKUP_FILE="$BACKUP_DIR/servcat-${TIMESTAMP}.sql.xz"
+# The database first: every file it mentions is then in the second archive.
+in_db mariadb-dump --single-transaction --quick -u root "$DB_NAME" | xz > "$DB_FILE.partial"
+uploads_tar -cf - . | xz > "$UPLOADS_FILE.partial"
+mv "$UPLOADS_FILE.partial" "$UPLOADS_FILE"
+mv "$DB_FILE.partial" "$DB_FILE"
 
-# MYSQL_PWD as an env var, rather than mysqldump's -p flag, keeps the
-# password out of the process list (`ps aux` on most systems shows every
-# process's command-line arguments to any user, but not its environment
-# variables) -- a small, cheap hardening step for a script that's going
-# to run unattended every night.
-docker exec -e MYSQL_PWD="$DB_ROOT_PASS" "$DB_CONTAINER" \
-  mariadb-dump --single-transaction --quick -u root "$DB_NAME" \
-  | xz > "$BACKUP_FILE"
+# The names sort by date.
+for kind in sql.xz uploads.tar.xz; do
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name "servcat-????-??-??_??-??-??.$kind" \
+        | sort -r | tail -n +$((BACKUP_KEEP + 1)) | xargs -r -d '\n' rm --
+done
 
-chmod 600 "$BACKUP_FILE"
-
-# Keep only the most recent $RETENTION_COUNT backups. The timestamp format
-# above is zero-padded and year-first, so a plain alphabetical sort is
-# also a chronological sort -- no need to parse dates out of filenames.
-ls -1t "$BACKUP_DIR"/servcat-*.sql.xz | tail -n +$((RETENTION_COUNT + 1)) | xargs -r rm --
-
-echo "Backup complete: $BACKUP_FILE"
+echo "Backup complete: $DB_FILE and $UPLOADS_FILE"

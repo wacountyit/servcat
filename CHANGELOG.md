@@ -8,6 +8,17 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Fixed
 
+- A workflow that sends to a webhook and has no ticket fields of its own
+  could be published and tested, but every request then failed. It now sends
+  the answers, as the preview shows.
+- In the workflow builder, typing in one box and clicking straight into
+  another lost the click.
+- Self-help steps ticked just before leaving the page weren't always saved.
+- Red and green text in dark mode was too dark to read easily, and the
+  workflow builder's icon buttons had no names for screen readers.
+- `backup-db.sh`, `restore-db.sh` and `migrate.sh` weren't executable. A
+  backup that failed halfway is no longer kept, and restoring an older backup
+  no longer leaves newer tables behind to break the next start.
 - The workflow builder dropped the fulfillment queue of a question's
   options, and turned a department head approver into a requester.
 - Freshservice's numeric fields (`priority`, `status`, ...) are now sent as
@@ -25,6 +36,11 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Changed
 
+- **`scripts/backup-db.sh` now also backs up uploaded files**, and
+  `restore-db.sh` puts them back. Both find ServCat from where they are, so
+  if you edited `PROJECT_DIR` in them, undo that (`git checkout scripts/`)
+  before you pull. Other settings are in `scripts/backup-lib.sh`.
+- Docker's health check now also needs the database to be reachable.
 - **Publishing a workflow now moves the services that use it** to that
   version, and only one version is offered at a time. Requests already
   started finish on the version they began with.
@@ -65,6 +81,20 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- **Retention** (`/admin/retention`): clear answers, files and comments from
+  requests a set time after they close, by kind of request, with holds for
+  ones you must keep. Off until you set it.
+- Nightly backups and a weekly test that they can be restored, as systemd
+  timers. See "Backups" in SECURITY.md.
+- `GET /health/ready`, Prometheus metrics at `GET /metrics` (set
+  `METRICS_TOKEN`), and JSON logs (`LOG_FORMAT=json`).
+- More than one copy of the app can run against the same database.
+- Releases and Docker images are signed, list what's in them (SBOM), and are
+  only published once the server's tests pass, including the database ones.
+- Browser tests of the main paths, and accessibility checks of every main
+  page.
+- Migrations 0026 and 0027 (reversible, but going back loses retention rules
+  and holds).
 - **Workflows can be edited** (`/admin/workflows`). Changes are made in a
   draft, compared with the version in use, then published. Go back to an
   earlier version, copy a workflow, or archive it.
@@ -127,6 +157,8 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Security
 
+- Updated dependencies with known vulnerabilities, among them the email, TLS
+  and JSON libraries. They are now checked weekly.
 - Password sign-ins are limited: repeated failures block further attempts
   for 1 to 15 minutes, per account and per address. API clients get `429`
   with `Retry-After`. Migration 0019 (reversible). **Behind your own reverse

@@ -27,7 +27,7 @@ pub fn routes() -> Router<AppState> {
 
 async fn login(State(state): State<AppState>) -> Result<Response, ApiError> {
     let sso = state.sso.as_ref().ok_or_else(sso_not_configured)?;
-    Ok(Redirect::to(&sso.begin_login()).into_response())
+    Ok(Redirect::to(&sso.begin_login(&state.pool).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -55,7 +55,7 @@ async fn callback(
         ));
     };
 
-    let identity = sso.complete_login(&code, &state_param).await?;
+    let identity = sso.complete_login(&state.pool, &code, &state_param).await?;
     let (user, is_new) = provision_or_link_user(&state, &identity).await?;
     if !user.is_active {
         audit_trail::record_failed_login(
@@ -74,7 +74,7 @@ async fn callback(
     }
     directory::apply_roles(&state.pool, &user, &identity.memberships).await?;
 
-    let handoff_code = sso.issue_handoff_code(user.id);
+    let handoff_code = sso.issue_handoff_code(&state.pool, user.id).await?;
     let redirect_url = format!("{}?code={}", sso.frontend_redirect_url(), handoff_code);
     Ok(Redirect::to(&redirect_url).into_response())
 }
@@ -156,7 +156,7 @@ async fn token(
     Json(req): Json<SsoTokenRequest>,
 ) -> Result<Json<TokenResponse>, ApiError> {
     let sso = state.sso.as_ref().ok_or_else(sso_not_configured)?;
-    let user_id = sso.redeem_handoff_code(&req.code)?;
+    let user_id = sso.redeem_handoff_code(&state.pool, &req.code).await?;
     let user = auth::authenticate_sso(&state.pool, user_id, &client).await?;
 
     let (access_token, refresh_token) = auth::issue_token_pair(&state, &user).await?;

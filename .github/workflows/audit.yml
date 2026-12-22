@@ -1,0 +1,30 @@
+name: Dependency audit
+
+# Known vulnerabilities in the crates ServCat uses. Weekly too, because they
+# are found in crates that haven't changed. .cargo/audit.toml lists the ones
+# that don't affect ServCat, and why.
+on:
+  push:
+    branches: [main]
+    paths: ["**/Cargo.toml", Cargo.lock, .cargo/audit.toml, .github/workflows/audit.yml]
+  pull_request:
+    paths: ["**/Cargo.toml", Cargo.lock, .cargo/audit.toml, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

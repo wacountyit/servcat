@@ -29,6 +29,8 @@
   }
 
   function save() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
     if (!window.fetch || !saveUrl) return;
     var body = new URLSearchParams(new FormData(form));
     body.delete('bypass');
@@ -37,6 +39,7 @@
       headers: { 'X-Requested-With': 'fetch' },
       body: body,
       credentials: 'same-origin',
+      keepalive: true, // finish even if the page is being left
     }).catch(function () {
       // Saving is a convenience; the Request submission itself carries the
       // checked steps, so a failed background save loses nothing.
@@ -49,6 +52,10 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(save, 400);
     });
+  });
+
+  window.addEventListener('pagehide', function () {
+    if (saveTimer) save();
   });
 
   // The live updates make the no-JS round trip unnecessary.

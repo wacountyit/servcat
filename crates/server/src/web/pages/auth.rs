@@ -169,7 +169,7 @@ async fn sso_complete(
     let Some(sso) = state.sso.as_ref() else {
         return Redirect::to("/login").into_response();
     };
-    let Ok(user_id) = sso.redeem_handoff_code(&query.code) else {
+    let Ok(user_id) = sso.redeem_handoff_code(&state.pool, &query.code).await else {
         return Redirect::to("/login?error=1").into_response();
     };
     let Ok(user) = auth::authenticate_sso(&state.pool, user_id, &client).await else {

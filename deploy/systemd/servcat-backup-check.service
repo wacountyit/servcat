@@ -1,0 +1,8 @@
+[Unit]
+Description=Check that ServCat's newest backup can be restored
+Requires=docker.service
+After=docker.service servcat-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/docker/servcat/scripts/check-backup.sh

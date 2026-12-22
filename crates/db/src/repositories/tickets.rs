@@ -297,12 +297,16 @@ pub async fn list_unnotified_failures(pool: &Pool) -> Result<Vec<Ticket>, DbErro
     Ok(tickets)
 }
 
-pub async fn mark_failure_notified(pool: &Pool, id: Uuid) -> Result<(), DbError> {
-    sqlx::query("UPDATE tickets SET failure_notified_at = CURRENT_TIMESTAMP WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(())
+/// `false` if another worker is already telling them.
+pub async fn mark_failure_notified(pool: &Pool, id: Uuid) -> Result<bool, DbError> {
+    let result = sqlx::query(
+        "UPDATE tickets SET failure_notified_at = CURRENT_TIMESTAMP \
+         WHERE id = ? AND failure_notified_at IS NULL",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn list_due_status_checks(pool: &Pool, limit: i64) -> Result<Vec<Ticket>, DbError> {

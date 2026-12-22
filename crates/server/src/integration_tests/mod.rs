@@ -23,6 +23,8 @@ mod dispatch;
 mod harness;
 mod lifecycle;
 mod login_limit;
+mod operations;
+mod retention;
 mod roles;
 mod security;
 mod seeding;

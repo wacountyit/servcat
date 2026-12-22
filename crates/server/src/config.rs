@@ -45,6 +45,9 @@ pub struct AppConfig {
     /// `DEMO_USER_PASSWORD`, when `SEED_DEMO_DATA=true`: creates demo users
     /// with a working approval chain (see `demo_seed`). Dev/test only.
     pub demo_user_password: Option<String>,
+    /// What a monitoring system sends to read `/metrics`, which is off
+    /// without it.
+    pub metrics_token: Option<String>,
 }
 
 /// SMTP relay used to email approvers when an approval is created for them
@@ -118,8 +121,8 @@ pub struct ConnectorsConfig {
     pub key: String,
 }
 
-/// Anyone who learns one of these can post to its webhook.
-fn hook_secret(key: &str) -> anyhow::Result<Option<String>> {
+/// A shared secret that lets another system in. Off unless set.
+fn shared_secret(key: &str) -> anyhow::Result<Option<String>> {
     let secret = env_var(key);
     if secret.as_ref().is_some_and(|s| s.len() < 16) {
         anyhow::bail!("{key} must be at least 16 characters");
@@ -310,6 +313,7 @@ impl AppConfig {
             demo_user_password: env_var("SEED_DEMO_DATA")
                 .filter(|v| v.eq_ignore_ascii_case("true"))
                 .and(env_var("DEMO_USER_PASSWORD")),
+            metrics_token: shared_secret("METRICS_TOKEN")?,
             connectors: ConnectorsConfig {
                 webhook_url: env_var("WEBHOOK_URL"),
                 webhook_bearer_token: env_var("WEBHOOK_BEARER_TOKEN"),
@@ -321,9 +325,9 @@ impl AppConfig {
                 glpi_user_token: env_var("GLPI_USER_TOKEN"),
                 freshservice_base_url: env_var("FRESHSERVICE_BASE_URL"),
                 freshservice_api_key: env_var("FRESHSERVICE_API_KEY"),
-                webhook_hook_secret: hook_secret("WEBHOOK_HOOK_SECRET")?,
-                jira_hook_secret: hook_secret("JIRA_HOOK_SECRET")?,
-                freshservice_hook_secret: hook_secret("FRESHSERVICE_HOOK_SECRET")?,
+                webhook_hook_secret: shared_secret("WEBHOOK_HOOK_SECRET")?,
+                jira_hook_secret: shared_secret("JIRA_HOOK_SECRET")?,
+                freshservice_hook_secret: shared_secret("FRESHSERVICE_HOOK_SECRET")?,
                 allowed_hosts: env_var("CONNECTOR_ALLOWED_HOSTS")
                     .map(|hosts| hosts.split(',').map(str::to_string).collect())
                     .unwrap_or_default(),

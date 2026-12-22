@@ -748,12 +748,9 @@ pub async fn prepare_ticket(
             definition.name
         )));
     };
-    let Some(mapping) = definition.field_mapping.as_ref() else {
-        return Ok(Err(format!(
-            "workflow \"{}\" has no field mapping set",
-            definition.name
-        )));
-    };
+    // As in the preview: no fields of its own still sends the answers.
+    let mapping = definition.field_mapping.clone().unwrap_or_default();
+    deps.connectors.reload(deps.pool).await?;
     let connection = match deps.connectors.for_new(target, definition.connector_id) {
         Ok(connection) => connection,
         Err(err) => return Ok(Err(err)),
@@ -797,7 +794,7 @@ pub async fn prepare_ticket(
     );
     let rendered = ticket_preview::render(
         target,
-        mapping,
+        &mapping,
         &definition.graph,
         answers,
         &ticket_preview::About {

@@ -73,7 +73,8 @@ crates/
   them and grants roles at sign-in. `workflow_ops.rs` holds drafts and
   publishing, `ticket_preview.rs` renders tickets (real, previewed and
   test), `connector_registry.rs` and `connections.rs` hold the connections,
-  and `catalog_access.rs` decides who sees a service. `web/` is the server-rendered web UI (Askama templates under
+  and `catalog_access.rs` decides who sees a service. `retention.rs`
+  clears old requests, and `metrics.rs` counts what `/metrics` reports. `web/` is the server-rendered web UI (Askama templates under
   `templates/`) mounted at the site root alongside `/api` -- see
   "The web UI" in FEATURES.md for the page list and `web/session.rs` for how it
   turns the JSON API's bearer-JWT auth into a browser session cookie.
@@ -107,6 +108,8 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0023_request_lifecycle` | `request_events`, `notification_opt_outs`; (alters `workflow_instances`, `tickets`) | statuses that follow the ticket, when each was submitted, questions on hold, and each request's timeline |
 | `0024_directory_sync` | `directory_role_mappings`, `directory_department_mappings`, `directory_sync_runs`; (alters `users`, `user_roles`, `org_settings`) | what Entra ID groups and departments mean here, which roles came from there, and what each sync did |
 | `0025_authoring` | `connectors`, `catalog_item_audience`; (alters `workflow_definitions`, `tickets`, `service_catalog_items`) | workflow drafts and versions (a workflow's name ties its versions together), encrypted connections, and who sees a service |
+| `0026_shared_state` | `sso_pending`, `directory_preview` | what used to be in memory, so that several copies of the app can share it |
+| `0027_retention` | `retention_rules`; (alters `workflow_instances`) | how long to keep requests, which have been cleared, and which are on hold |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
@@ -203,7 +206,7 @@ use with a 60 second grace period (stored only as a SHA-256 hash in
 Local:  POST /api/auth/login  ---------------------------> token pair
 
 SSO:    GET /api/auth/sso/login
-          -> redirect to Entra ID (PKCE + nonce recorded in-memory)
+          -> redirect to Entra ID (PKCE + nonce recorded in sso_pending)
         GET /api/auth/sso/callback  (Entra ID redirects back with ?code&state)
           -> exchange code for an ID token, validate it (JWKS signature,
              issuer, audience, nonce)
@@ -218,13 +221,9 @@ rather than pulling in a dedicated OAuth/OIDC crate, to keep the dependency
 footprint small and keep full control over what gets validated (issuer,
 audience, nonce, signature) and how identities get matched to local users.
 
-**Known constraint**: the PKCE/nonce pending-login map and the one-time
-handoff-code map in `SsoService` are in-process (`std::sync::Mutex` over a
-`HashMap`), not shared storage. That's fine for a single `app` replica
-(the only topology `docker-compose.yml` runs today) but means an in-flight
-SSO login won't survive a redeploy mid-flow (the user just retries), and it
-would need to move to shared storage (Redis, or a table with a TTL sweep)
-before running more than one `app` replica behind a load balancer.
+Sign-ins in progress and one-time codes are rows in `sso_pending` that
+expire, stored by the hash of their code, so any copy of the app can finish
+what another began.
 
 User matching on a successful SSO login, in order:
 
@@ -288,13 +287,18 @@ row, so a client can't claim another request's file.
 - `mariadb`'s port is published to `127.0.0.1` only, so `scripts/migrate.sh`
   (sqlx-cli, run on the host) and `scripts/backup-db.sh` can reach it
   without exposing the database to the network.
-- `app`'s healthcheck hits `GET /health`; `mariadb`'s healthcheck requires
+- `app`'s healthcheck hits `GET /health/ready`; `mariadb`'s healthcheck requires
   `--innodb_initialized`, with a 120-second `start_period` because a brand
   new data volume's first-time initialization can take well over a minute,
   longer than the default retry budget would tolerate.
 - Re-running `docker compose up -d --build` after a code change only
   rebuilds and recreates `app`; `mariadb` (and its data) are untouched,
   which is what gives a redeploy its low downtime.
+- **More than one copy of `app`** can run against one database. They need the
+  same `.env` secrets and the same uploads folder (a shared volume). Work
+  that must happen once is claimed in the database, or done under a named
+  lock (`db::lock`). Connection changes reach other copies within 30 seconds.
+  Each copy has its own `/metrics` request counts and its own audit check.
 - `caddy` only runs under the `caddy` Compose profile (`install.sh` sets
   `COMPOSE_PROFILES=caddy` in `.env` if you ask it to manage TLS for you).
 

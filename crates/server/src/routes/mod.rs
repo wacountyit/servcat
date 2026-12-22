@@ -8,6 +8,7 @@ mod directory;
 mod health;
 mod hooks;
 mod instances;
+mod retention;
 mod routing;
 mod settings;
 mod sso;
@@ -20,14 +21,17 @@ use std::time::Duration;
 
 use axum::{
     Router,
+    extract::{Request, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
+    middleware::{Next, from_fn_with_state},
+    response::Response,
     routing::get,
 };
 use tower_http::{
     cors::CorsLayer, set_header::SetResponseHeaderLayer, timeout::TimeoutLayer, trace::TraceLayer,
 };
 
-use crate::state::AppState;
+use crate::{metrics, state::AppState};
 
 /// The JSON API. Nested under `/api` in `build_router` so it can share the
 /// same origin (and therefore cookies) with the server-rendered web UI in
@@ -47,6 +51,7 @@ fn api_router() -> Router<AppState> {
         .merge(instances::routes())
         .merge(approvals::routes())
         .merge(audit_log::routes())
+        .merge(retention::routes())
         .merge(routing::routes())
         .merge(staff::routes())
         .merge(hooks::routes())
@@ -75,6 +80,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/uploads/{*path}", get(uploads::serve))
         .nest("/api", api_router())
         .merge(crate::web::routes(state.clone()))
+        .layer(from_fn_with_state(state.clone(), fresh_connections))
+        .layer(from_fn_with_state(state.clone(), metrics::track))
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -92,6 +99,24 @@ pub fn build_router(state: AppState) -> Router {
             ))
         })
         .with_state(state)
+}
+
+/// An admin's next page may come from another copy of the server than the
+/// one that saved their change to a connection.
+async fn fresh_connections(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if ["/admin/", "/api/admin/", "/api/workflow-definitions"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+        && let Err(err) = state.connectors.reload(&state.pool).await
+    {
+        tracing::error!(error = %err, "rereading ticketing connections failed");
+    }
+    next.run(request).await
 }
 
 /// No allowed origins configured means no cross-origin browser access at

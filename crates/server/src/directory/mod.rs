@@ -8,7 +8,7 @@ pub mod plan;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::json;
 use servcat_approvals::RequestUpdateNotification;
 use servcat_db::{
-    Pool,
+    Pool, lock,
     repositories::{departments, directory, org_settings, users},
 };
 use servcat_model::{
@@ -51,28 +51,39 @@ const MAX_MISSING: usize = 100;
 
 pub struct Directory {
     graph: GraphClient,
-    /// One sync at a time.
-    running: tokio::sync::Mutex<()>,
-    /// What an admin was last shown, and may now apply.
-    preview: Mutex<Option<Plan>>,
 }
 
 impl Directory {
     pub fn new(config: AzureSsoConfig) -> Self {
         Directory {
             graph: GraphClient::new(config),
-            running: Default::default(),
-            preview: Default::default(),
         }
     }
+}
 
-    pub fn preview(&self) -> Option<Plan> {
-        self.preview.lock().unwrap().clone()
-    }
+/// One sync at a time, whichever copy of the server runs it.
+const LOCK: &str = "directory-sync";
+/// How long an admin's sync waits for one already running.
+const LOCK_WAIT_SECONDS: u32 = 300;
 
-    fn set_preview(&self, plan: Option<Plan>) {
-        *self.preview.lock().unwrap() = plan;
-    }
+fn busy() -> ApiError {
+    ApiError::Conflict("a directory sync is already running; try again in a few minutes".into())
+}
+
+/// What an admin was last shown, and may now apply.
+async fn preview(pool: &Pool) -> Result<Option<Plan>, ApiError> {
+    Ok(directory::preview(pool)
+        .await?
+        .and_then(|plan| serde_json::from_str(&plan).ok()))
+}
+
+async fn set_preview(pool: &Pool, plan: Option<&Plan>) -> Result<(), ApiError> {
+    let plan = plan
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ApiError::Internal)?;
+    directory::set_preview(pool, plan.as_deref()).await?;
+    Ok(())
 }
 
 fn configured(state: &AppState) -> Result<Arc<Directory>, ApiError> {
@@ -166,11 +177,15 @@ pub async fn check(state: &AppState) -> Result<Plan, ApiError> {
     let directory = configured(state)?;
     let state = state.clone();
     detached(async move {
-        let _running = directory.running.lock().await;
-        directory.set_preview(None);
-        let plan = work_out(&state, &directory).await?;
-        directory.set_preview(Some(plan.clone()));
-        Ok(plan)
+        let work = async {
+            set_preview(&state.pool, None).await?;
+            let plan = work_out(&state, &directory).await?;
+            set_preview(&state.pool, Some(&plan)).await?;
+            Ok(plan)
+        };
+        lock::with(&state.pool, LOCK, LOCK_WAIT_SECONDS, work)
+            .await?
+            .unwrap_or_else(|| Err(busy()))
     })
     .await
 }
@@ -181,27 +196,31 @@ pub async fn apply_checked(state: &AppState, actor: &User) -> Result<Plan, ApiEr
     let directory = configured(state)?;
     let (state, actor) = (state.clone(), actor.clone());
     detached(async move {
-        let _running = directory.running.lock().await;
-        let Some(seen) = directory.preview() else {
-            return Err(ApiError::Conflict(
-                "check what would change first, then apply it".into(),
-            ));
-        };
-        let plan = work_out(&state, &directory).await?;
-        if !plan.same_changes(&seen) {
-            directory.set_preview(Some(plan));
-            return Err(ApiError::Conflict(
-                "something changed since you checked, so nothing was applied -- look over the \
+        let work = async {
+            let Some(seen) = preview(&state.pool).await? else {
+                return Err(ApiError::Conflict(
+                    "check what would change first, then apply it".into(),
+                ));
+            };
+            let plan = work_out(&state, &directory).await?;
+            if !plan.same_changes(&seen) {
+                set_preview(&state.pool, Some(&plan)).await?;
+                return Err(ApiError::Conflict(
+                    "something changed since you checked, so nothing was applied -- look over the \
                  new list and apply that"
-                    .into(),
-            ));
-        }
-        directory.set_preview(None);
-        let result = apply(&state, &plan, Some(&actor)).await;
-        record_run(&state.pool, Some(&actor), &plan, &result).await?;
-        result?;
-        set_enabled(&state.pool, &actor, true).await?;
-        Ok(plan)
+                        .into(),
+                ));
+            }
+            set_preview(&state.pool, None).await?;
+            let result = apply(&state, &plan, Some(&actor)).await;
+            record_run(&state.pool, Some(&actor), &plan, &result).await?;
+            result?;
+            set_enabled(&state.pool, &actor, true).await?;
+            Ok(plan)
+        };
+        lock::with(&state.pool, LOCK, LOCK_WAIT_SECONDS, work)
+            .await?
+            .unwrap_or_else(|| Err(busy()))
     })
     .await
 }
@@ -226,9 +245,7 @@ async fn record_run(
 }
 
 pub async fn turn_off(state: &AppState, actor: &User) -> Result<(), ApiError> {
-    if let Some(directory) = &state.directory {
-        directory.set_preview(None);
-    }
+    set_preview(&state.pool, None).await?;
     set_enabled(&state.pool, actor, false).await
 }
 
@@ -354,7 +371,12 @@ pub async fn run_if_due(state: &AppState) -> Result<bool, ApiError> {
     if !org_settings::get(&state.pool).await?.directory_sync {
         return Ok(false);
     }
-    let _running = directory.running.lock().await;
+    // Whoever has the lock is doing it already.
+    let ran = lock::with(&state.pool, LOCK, 0, sync_if_due(state, directory)).await?;
+    ran.unwrap_or(Ok(false))
+}
+
+async fn sync_if_due(state: &AppState, directory: &Directory) -> Result<bool, ApiError> {
     let last = directory::last_run(&state.pool).await?;
     if let Some(last) = &last {
         let wait = match last.status {
@@ -451,22 +473,24 @@ async fn try_welcome(state: &AppState, user: &User) -> Result<(), SyncError> {
         .await
         .map_err(|_| GraphError::new("Microsoft Graph took too long"))??;
     // A sync already under way may be about to do the same; let the next one.
-    let Ok(_running) = directory.running.try_lock() else {
-        return Err(GraphError::new("a sync is already running").into());
+    let welcome = async {
+        let plan = plan::plan(
+            &Inputs {
+                people: &people,
+                managers_read: true,
+                users: &users::list(&state.pool, true).await?,
+                departments: &departments::list(&state.pool).await?,
+                mappings: &directory::department_mappings(&state.pool).await?,
+                gone: &HashSet::new(),
+            },
+            Some(user.id),
+        );
+        apply(state, &plan, None).await
     };
-    let plan = plan::plan(
-        &Inputs {
-            people: &people,
-            managers_read: true,
-            users: &users::list(&state.pool, true).await?,
-            departments: &departments::list(&state.pool).await?,
-            mappings: &directory::department_mappings(&state.pool).await?,
-            gone: &HashSet::new(),
-        },
-        Some(user.id),
-    );
-    apply(state, &plan, None).await?;
-    Ok(())
+    match lock::with(&state.pool, LOCK, 0, welcome).await? {
+        Some(result) => Ok(result?),
+        None => Err(GraphError::new("a sync is already running").into()),
+    }
 }
 
 /// Grants the roles mapped to someone's groups and app roles, and takes away
@@ -644,9 +668,7 @@ pub async fn set_department(
         directory::set_department_mapping(pool, &mapping).await?;
     }
     // What was checked no longer reflects this.
-    if let Some(directory) = &state.directory {
-        directory.set_preview(None);
-    }
+    set_preview(&state.pool, None).await?;
     let describe = |mapping: Option<Option<Uuid>>| match mapping {
         None => json!({ "department": "same name" }),
         Some(None) => json!({ "department": "none" }),
@@ -702,7 +724,7 @@ pub struct Status {
 
 pub async fn status(state: &AppState) -> Result<Status, ApiError> {
     let pool = &state.pool;
-    let preview = state.directory.as_ref().and_then(|d| d.preview());
+    let preview = preview(pool).await?;
     let known = match &preview {
         Some(plan) => Some(plan.departments.clone()),
         None => directory::last_run_with_plan(pool)

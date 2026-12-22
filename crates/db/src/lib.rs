@@ -1,4 +1,5 @@
 mod error;
+pub mod lock;
 pub mod repositories;
 
 pub use error::DbError;
@@ -20,6 +21,18 @@ pub async fn connect_and_migrate(database_url: &str) -> Result<Pool, DbError> {
     MIGRATOR.run(&pool).await?;
 
     Ok(pool)
+}
+
+/// Whether the database answers and has every migration this build needs.
+pub async fn migrations_applied(pool: &Pool) -> Result<bool, DbError> {
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = TRUE")
+            .fetch_all(pool)
+            .await?;
+    Ok(MIGRATOR
+        .iter()
+        .filter(|m| m.migration_type.is_up_migration())
+        .all(|m| applied.contains(&m.version)))
 }
 
 /// `text` with LIKE's wildcards made literal.
