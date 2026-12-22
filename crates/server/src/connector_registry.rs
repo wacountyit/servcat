@@ -440,4 +440,15 @@ mod tests {
         assert!(vault.open(id, &changed).is_none());
         assert!(vault.open(id, &sealed[..5]).is_none());
     }
+
+    /// If this fails, saved connections can't be read after an upgrade.
+    #[test]
+    fn settings_sealed_by_an_earlier_version_still_open() {
+        let sealed = hex::decode("624ad3befb6bfd400163d3a2f79e02376beeda598a74b32d791e92043006edd20306d722770f71a6122b316af85f37161ac1b701878dc09e661f260e6f0209ba06c7dbc527651645b7050467c16cd5622183082fc7e33b46038ffccaeb04dcac81b8f3b70a37d085e40476344b07523042d6ee22983b193d174a95187d").unwrap();
+        let settings = Vault::new("a key")
+            .open(Uuid::from_u128(7), &sealed)
+            .unwrap();
+        assert_eq!(settings.url, "https://example.com");
+        assert_eq!(settings.token, "secret-token");
+    }
 }

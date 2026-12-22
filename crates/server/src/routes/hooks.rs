@@ -11,7 +11,7 @@ use axum::{
     routing::post,
 };
 use chrono::Utc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use servcat_db::repositories::tickets;

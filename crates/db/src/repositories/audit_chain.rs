@@ -12,7 +12,7 @@
 use std::sync::OnceLock;
 
 use chrono::{DurationRound, TimeDelta, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use servcat_model::{NewAuditLogEntry, Timestamp};
 use sha2::Sha256;
@@ -311,4 +311,30 @@ pub async fn verify(pool: &Pool, earlier: Option<&Checkpoint>) -> Result<Report,
     }
     report.latest = (head.seq > 0).then_some(head);
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// If this fails, every audit log out there would look tampered with.
+    #[test]
+    fn entries_keep_the_hash_they_were_recorded_with() {
+        set_key("a-fixed-key-for-this-test-only-0123456789");
+        let link = Link {
+            seq: 42,
+            prev_hash: "ab".repeat(32),
+            id: Uuid::from_u128(7),
+            created_at: Timestamp::from_timestamp_micros(1_700_000_000_123_456).unwrap(),
+            actor_user_id: Some(Uuid::from_u128(9)),
+            action: "user.update".into(),
+            entity_type: "user".into(),
+            entity_id: None,
+            metadata: Some(r#"{"name": "Zoë"}"#.into()),
+        };
+        assert_eq!(
+            link.hash().unwrap(),
+            "47e1bcb0ca1a7041700a2b0d4a97d6d9a337c561e20e215cef23eff4e1a59957"
+        );
+    }
 }

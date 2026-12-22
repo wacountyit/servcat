@@ -1,6 +1,6 @@
 use argon2::{
     Argon2,
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::{RequestPartsExt, extract::FromRequestParts, http::request::Parts};
 use axum_extra::TypedHeader;
@@ -117,10 +117,10 @@ struct Claims {
 }
 
 pub fn hash_password(password: &str) -> Result<String, ApiError> {
-    let salt = SaltString::generate(&mut OsRng);
+    // Picks a random salt itself.
     Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
+        .hash_password(password.as_bytes())
+        .map(|h: PasswordHash| h.to_string())
         .map_err(|_| ApiError::Internal)
 }
 
@@ -460,5 +460,46 @@ impl FromRequestParts<AppState> for AuthUser {
             .ok_or(ApiError::Unauthorized)?;
 
         Ok(AuthUser(user))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Made by argon2 0.5. If this fails, nobody's password works any more.
+    const STORED: &str = "$argon2id$v=19$m=19456,t=2,p=1$aMxWddikqr9+4M6LfsKnyg$5OfvvTIHFRbCNdeVKVXNAKnl1+wDDQzv/kBtgFIttS4";
+
+    #[test]
+    fn stored_passwords_still_work() {
+        assert!(verify_password("correct horse battery", STORED).unwrap());
+        assert!(!verify_password("correct horse batterY", STORED).unwrap());
+        assert!(verify_password("x", "not a hash").is_err());
+    }
+
+    #[test]
+    fn new_passwords_are_stored_the_same_way() {
+        let (one, two) = (
+            hash_password("pässword").unwrap(),
+            hash_password("pässword").unwrap(),
+        );
+        assert_ne!(one, two, "each has its own salt");
+        assert!(verify_password("pässword", &one).unwrap());
+        // Algorithm, version and cost; then the salt's and hash's lengths.
+        let parts = |hash: &str| -> (String, usize, usize) {
+            let p: Vec<&str> = hash.split('$').collect();
+            (p[..4].join("$"), p[4].len(), p[5].len())
+        };
+        assert_eq!(parts(&one), parts(STORED));
+        assert_eq!(parts(&one).0, "$argon2id$v=19$m=19456,t=2,p=1");
+    }
+
+    /// Sessions and reset links are looked up by this.
+    #[test]
+    fn stored_tokens_are_still_found() {
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }
