@@ -64,6 +64,15 @@ struct IdTokenClaims {
     email: Option<String>,
     preferred_username: Option<String>,
     name: Option<String>,
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    groups: Vec<String>,
+    /// Points elsewhere for claims too big for the token.
+    #[serde(rename = "_claim_names")]
+    claim_names: Option<serde_json::Value>,
+    #[serde(default)]
+    hasgroups: bool,
 }
 
 /// The caller's identity as asserted by Entra ID, after full signature and
@@ -72,6 +81,17 @@ pub struct AuthenticatedIdentity {
     pub external_idp_subject: String,
     pub email: String,
     pub display_name: String,
+    pub memberships: Memberships,
+}
+
+/// What a sign-in says someone belongs to.
+#[derive(Debug, Clone, Default)]
+pub struct Memberships {
+    /// App role values and group object IDs.
+    pub values: Vec<String>,
+    /// They're in too many groups for Entra ID to list, so a group missing
+    /// from `values` means nothing.
+    pub groups_omitted: bool,
 }
 
 pub struct SsoService {
@@ -101,30 +121,27 @@ impl SsoService {
 
     fn authorize_endpoint(&self) -> String {
         format!(
-            "https://login.microsoftonline.com/{}/oauth2/v2.0/authorize",
-            self.config.tenant_id
+            "{}/{}/oauth2/v2.0/authorize",
+            self.config.login_url, self.config.tenant_id
         )
     }
 
     fn token_endpoint(&self) -> String {
         format!(
-            "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
-            self.config.tenant_id
+            "{}/{}/oauth2/v2.0/token",
+            self.config.login_url, self.config.tenant_id
         )
     }
 
     fn jwks_endpoint(&self) -> String {
         format!(
-            "https://login.microsoftonline.com/{}/discovery/v2.0/keys",
-            self.config.tenant_id
+            "{}/{}/discovery/v2.0/keys",
+            self.config.login_url, self.config.tenant_id
         )
     }
 
     fn expected_issuer(&self) -> String {
-        format!(
-            "https://login.microsoftonline.com/{}/v2.0",
-            self.config.tenant_id
-        )
+        format!("{}/{}/v2.0", self.config.login_url, self.config.tenant_id)
     }
 
     pub fn frontend_redirect_url(&self) -> &str {
@@ -231,6 +248,13 @@ impl SsoService {
             external_idp_subject: claims.oid,
             display_name: claims.name.unwrap_or_else(|| email.clone()),
             email,
+            memberships: Memberships {
+                groups_omitted: claims.hasgroups
+                    || claims
+                        .claim_names
+                        .is_some_and(|c| c.get("groups").is_some()),
+                values: [claims.roles, claims.groups].concat(),
+            },
         })
     }
 

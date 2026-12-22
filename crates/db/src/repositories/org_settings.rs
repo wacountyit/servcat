@@ -4,7 +4,7 @@ use crate::{DbError, Pool};
 
 const SELECT: &str = "SELECT app_name, logo_url, allow_local_signup, sso_only, timezone, \
      fallback_approver_group_id, support_contact, head_self_escalation, approval_reminder_days, \
-     escalate_to_delegate, updated_at FROM org_settings WHERE id = 1";
+     escalate_to_delegate, directory_sync, updated_at FROM org_settings WHERE id = 1";
 
 /// Inserts the single settings row the first time the server starts against
 /// a fresh database (no-op once it exists) -- same bootstrap-once pattern as

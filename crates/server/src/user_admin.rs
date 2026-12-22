@@ -28,22 +28,9 @@ pub async fn set_roles(
         .await?
         .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
 
-    if target.has_role(Role::Admin) && !roles.has(Role::Admin) {
-        ensure_not_last_admin(pool, &target).await?;
-    }
-    if target.has_role(Role::DepartmentHead) && !roles.has(Role::DepartmentHead) {
-        let headed = departments::list_headed_by(pool, target.id).await?;
-        if !headed.is_empty() {
-            return Err(ApiError::Conflict(format!(
-                "{} is the head of {} -- assign a new head there before removing their \
-                 department head role",
-                target.display_name,
-                headed
-                    .iter()
-                    .map(|d| format!("\"{}\"", d.name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+    for role in target.roles.granted() {
+        if !roles.has(*role) {
+            ensure_can_revoke(pool, &target, *role).await?;
         }
     }
 
@@ -66,6 +53,30 @@ pub async fn set_roles(
     users::get_by_id(pool, target.id)
         .await?
         .ok_or(ApiError::Internal)
+}
+
+/// `Conflict` if taking `role` from `target` would leave ServCat without an
+/// admin, or a department with a head who isn't one.
+pub async fn ensure_can_revoke(pool: &Pool, target: &User, role: Role) -> Result<(), ApiError> {
+    if role == Role::Admin {
+        ensure_not_last_admin(pool, target).await?;
+    }
+    if role == Role::DepartmentHead {
+        let headed = departments::list_headed_by(pool, target.id).await?;
+        if !headed.is_empty() {
+            return Err(ApiError::Conflict(format!(
+                "{} is the head of {} -- assign a new head there before removing their \
+                 department head role",
+                target.display_name,
+                headed
+                    .iter()
+                    .map(|d| format!("\"{}\"", d.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 async fn ensure_not_last_admin(pool: &Pool, target: &User) -> Result<(), ApiError> {

@@ -54,6 +54,17 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- **Departments, managers and leavers from Entra ID** (`/admin/directory`).
+  See what would change, apply it, and ServCat keeps itself up to date every
+  6 hours, deactivating people disabled or deleted there. Off until you turn
+  it on. **The app registration needs the Microsoft Graph application
+  permission `User.Read.All`, with admin consent.**
+- Roles from Entra ID groups or app roles, applied at each Microsoft
+  sign-in. Roles given by hand aren't affected.
+- `/admin/routing` lists what needs fixing in Entra ID while the sync is on,
+  and open requests whose approvers have all been deactivated.
+- `AZURE_LOGIN_URL` and `MICROSOFT_GRAPH_URL` for government clouds.
+- Migration 0024 (reversible).
 - A timeline on every request, with IT's own status and when it last changed.
   Optional webhooks from Jira and Freshservice make changes show up in
   seconds, and a webhook receiver can report status (`POST /api/hooks/...`).

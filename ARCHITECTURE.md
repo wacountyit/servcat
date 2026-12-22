@@ -67,7 +67,10 @@ crates/
   token/session/SSO logic that both `routes/*` and `web/*` handlers call
   into; `orchestrator.rs` is the one place that wires the workflow engine's
   pure `Outcome` to real database writes, approver resolution, and queued
-  tickets; `dispatch.rs` is the background worker that delivers them. `web/` is the server-rendered web UI (Askama templates under
+  tickets; `dispatch.rs` is the background worker that delivers them.
+  `directory/` syncs people from Entra ID: `graph.rs` reads Microsoft Graph,
+  `plan.rs` works out the changes without making any, and `mod.rs` applies
+  them and grants roles at sign-in. `web/` is the server-rendered web UI (Askama templates under
   `templates/`) mounted at the site root alongside `/api` -- see
   "The web UI" in FEATURES.md for the page list and `web/session.rs` for how it
   turns the JSON API's bearer-JWT auth into a browser session cookie.
@@ -99,6 +102,7 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0021_sso_only` | (alters `org_settings`, `users`) | requiring single sign-on, emergency accounts, and which account still has its setup password |
 | `0022_audit_chain` | `audit_chain`; (alters `audit_log`) | each entry's number and keyed hash; `audit_chain` is one row naming the latest, locked while adding one |
 | `0023_request_lifecycle` | `request_events`, `notification_opt_outs`; (alters `workflow_instances`, `tickets`) | statuses that follow the ticket, when each was submitted, questions on hold, and each request's timeline |
+| `0024_directory_sync` | `directory_role_mappings`, `directory_department_mappings`, `directory_sync_runs`; (alters `users`, `user_roles`, `org_settings`) | what Entra ID groups and departments mean here, which roles came from there, and what each sync did |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.
@@ -230,6 +234,12 @@ User matching on a successful SSO login, in order:
    what actually gates who can complete a login at all, a materially
    different trust boundary than local self-registration, which is why the
    two aren't governed by the same toggle.
+
+Then, for a new or newly linked user with directory sync on, their
+department and manager are looked up in Microsoft Graph (8 seconds at most;
+a failure leaves it to the next sync), and roles are granted or revoked from
+the token's `groups` and `roles`. `user_roles.from_directory` marks those
+grants, so hand-given roles are never revoked this way.
 
 ## Uploads
 

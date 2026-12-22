@@ -36,12 +36,14 @@ struct RoleCheckbox {
     value: &'static str,
     label: &'static str,
     checked: bool,
+    from_directory: bool,
 }
 
 struct UserRow {
     id: Uuid,
     email: String,
     display_name: String,
+    job_title: Option<String>,
     role_labels: String,
     roles: Vec<RoleCheckbox>,
     department_id: String,
@@ -69,6 +71,7 @@ struct UsersTemplate {
     current_user_id: Uuid,
     /// Nobody needs a password if single sign-on is required.
     password_optional: bool,
+    directory_sync: bool,
     error: Option<String>,
 }
 
@@ -79,6 +82,7 @@ fn role_checkboxes(user: Option<&User>) -> Vec<RoleCheckbox> {
             value: role.as_str(),
             label: role.label(),
             checked: user.is_some_and(|u| u.has_role(*role)),
+            from_directory: user.is_some_and(|u| u.directory_roles.granted().contains(role)),
         })
         .collect()
 }
@@ -94,6 +98,7 @@ async fn render(
     error: Option<String>,
 ) -> Result<Response, WebError> {
     let layout = Layout::load(state, user, "admin").await?;
+    let settings = org_settings::get(&state.pool).await?;
     let all_users = users::list(&state.pool, true).await?;
     let managers = all_users
         .iter()
@@ -109,6 +114,7 @@ async fn render(
             id: u.id,
             email: u.email.clone(),
             display_name: u.display_name.clone(),
+            job_title: u.job_title.clone(),
             role_labels: u.roles.labels(),
             roles: role_checkboxes(Some(u)),
             department_id: u.department_id.map(|d| d.to_string()).unwrap_or_default(),
@@ -141,7 +147,8 @@ async fn render(
             managers,
             new_user_roles: role_checkboxes(None),
             current_user_id: user.id,
-            password_optional: org_settings::get(&state.pool).await?.sso_only,
+            password_optional: settings.sso_only,
+            directory_sync: settings.directory_sync,
             error,
         }),
     )

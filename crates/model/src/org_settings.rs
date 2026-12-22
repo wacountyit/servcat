@@ -26,6 +26,8 @@ pub struct OrgSettings {
     /// `escalate_to_delegate`, is also offered to the department's delegate).
     pub approval_reminder_days: i32,
     pub escalate_to_delegate: bool,
+    /// Departments, managers and leavers come from Entra ID (`server::directory`).
+    pub directory_sync: bool,
     pub updated_at: Timestamp,
 }
 

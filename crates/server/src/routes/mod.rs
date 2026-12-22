@@ -3,6 +3,7 @@ mod audit_log;
 mod auth;
 mod catalog;
 mod departments;
+mod directory;
 mod health;
 mod hooks;
 mod instances;
@@ -38,6 +39,7 @@ fn api_router() -> Router<AppState> {
         .merge(settings::routes())
         .merge(users::routes())
         .merge(departments::routes())
+        .merge(directory::routes())
         .merge(catalog::routes())
         .merge(workflow_definitions::routes())
         .merge(instances::routes())

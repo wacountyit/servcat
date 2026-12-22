@@ -75,6 +75,20 @@ pub struct AzureSsoConfig {
     /// handoff code appended as `?code=...` for the frontend to exchange at
     /// `POST /auth/sso/token`. Typically the frontend's own `/auth/sso/complete` route.
     pub frontend_redirect_url: String,
+    /// Where Microsoft sign-in and Graph live; government clouds have their
+    /// own. No trailing slash.
+    pub login_url: String,
+    pub graph_url: String,
+}
+
+fn service_url(key: &str, default: &str) -> anyhow::Result<String> {
+    let url = env_var(key).unwrap_or_else(|| default.into());
+    let host = url::Url::parse(&url).map_err(|e| anyhow::anyhow!("invalid {key}: {e}"))?;
+    // The app's own credentials are sent there.
+    if host.scheme() != "https" && !matches!(host.host_str(), Some("127.0.0.1" | "localhost")) {
+        anyhow::bail!("{key} must be an https:// address");
+    }
+    Ok(url.trim_end_matches('/').to_string())
 }
 
 /// Credentials for outward-facing ticket connectors. Every field is
@@ -194,6 +208,8 @@ impl AppConfig {
                 client_secret,
                 redirect_uri,
                 frontend_redirect_url,
+                login_url: service_url("AZURE_LOGIN_URL", "https://login.microsoftonline.com")?,
+                graph_url: service_url("MICROSOFT_GRAPH_URL", "https://graph.microsoft.com")?,
             }),
             (None, None, None, None, None) => None,
             _ => {

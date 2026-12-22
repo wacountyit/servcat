@@ -35,6 +35,7 @@ One Rust binary and a MariaDB database. No separate frontend to build or deploy.
 - One searchable list of every request, including the ones that have gone quiet.
 - A visual workflow builder and self-help deflection reports.
 - A searchable, tamper-evident audit log of changes, approvals and sign-ins, with CSV export.
+- Departments, managers, roles and leavers kept up to date from Microsoft Entra ID.
 - Microsoft Entra ID single sign-on (which you can require), or local accounts.
 
 [FEATURES.md](FEATURES.md) covers all of it, including [what's not there yet](FEATURES.md#known-limitations).

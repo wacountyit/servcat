@@ -6,6 +6,7 @@ pub mod audit_chain;
 pub mod catalog;
 pub mod checklists;
 pub mod departments;
+pub mod directory;
 pub mod instances;
 pub mod intake_uploads;
 pub mod login_limits;

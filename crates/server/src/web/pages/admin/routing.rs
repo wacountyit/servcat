@@ -19,6 +19,7 @@ use crate::{
     error::ApiError,
     routing_admin::{self, GroupWithMembers, RoutingReport},
     state::AppState,
+    timezone::ago,
     user_admin,
     web::{
         layout::Layout,
@@ -62,6 +63,8 @@ struct RoutingTemplate {
     escalate_to_parent: bool,
     approval_reminder_days: i32,
     escalate_to_delegate: bool,
+    /// "2 hours ago", while directory sync is on.
+    directory_checked: Option<String>,
     message: Option<String>,
     error: Option<String>,
 }
@@ -129,6 +132,10 @@ async fn render(
         html(RoutingTemplate {
             layout,
             admin_section: "routing",
+            directory_checked: report
+                .directory
+                .as_ref()
+                .map(|d| d.last_checked.as_ref().map_or("never".into(), ago)),
             report,
             groups,
             fallback_groups,

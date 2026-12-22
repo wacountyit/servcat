@@ -10,6 +10,7 @@ mod client_info;
 mod config;
 mod connector_registry;
 mod demo_seed;
+mod directory;
 mod dispatch;
 mod error;
 mod expiry_handler;
@@ -122,6 +123,10 @@ async fn main() -> anyhow::Result<()> {
             .sso
             .clone()
             .map(|sso_config| Arc::new(SsoService::new(sso_config))),
+        directory: config
+            .sso
+            .clone()
+            .map(|sso_config| Arc::new(directory::Directory::new(sso_config))),
         config,
     };
 
@@ -138,6 +143,8 @@ async fn main() -> anyhow::Result<()> {
     status_sync::spawn(state.clone(), Duration::from_secs(15));
 
     request_mail::spawn(state.clone(), Duration::from_secs(10));
+
+    directory::spawn(state.clone(), Duration::from_secs(5 * 60));
 
     login_limit::spawn_cleanup(state.clone());
 

@@ -117,6 +117,13 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
   request's status. The generic one can.
 - Calls to ticketing systems and Entra ID have connect and overall timeouts,
   so an unresponsive one delays a ticket or sign-in instead of hanging it.
+- Directory sync needs the Microsoft Graph application permission
+  `User.Read.All`: with it, `AZURE_CLIENT_SECRET` can read every user's
+  profile in the tenant, so protect it accordingly. ServCat only reads, and
+  stores department, manager and job title for people with an account, names
+  and addresses of their managers, and the changes each sync made.
+- A role mapping can grant `admin`: whoever manages that Entra ID group then
+  decides who administers ServCat.
 
 **Known gaps (not yet built)**
 
@@ -160,6 +167,8 @@ Work through this before exposing a deployment beyond your own machine:
       passwords; never reuse the placeholder values from `.env.example`.
 - [ ] Configure Microsoft Entra ID SSO and keep `ALLOW_LOCAL_SIGNUP=false`
       unless you specifically intend to allow public self-registration.
+- [ ] Turn on directory sync at `/admin/directory`, so people who leave are
+      deactivated without anyone remembering to.
 - [ ] Keep MariaDB's published port bound to `127.0.0.1` (the default in
       `docker-compose.yml`) or remove the port mapping entirely if you
       don't need host-side `sqlx-cli` access.

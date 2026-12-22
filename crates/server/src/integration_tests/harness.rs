@@ -185,6 +185,7 @@ impl TestApp {
             uploads_dir,
             audit_watch: Default::default(),
             sso: None,
+            directory: None,
             config: Arc::new(config),
         };
         let router = crate::routes::build_router(state.clone());

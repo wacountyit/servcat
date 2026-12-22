@@ -6,11 +6,13 @@ use crate::{DbError, Pool};
 /// `roles` is the user's granted roles as one comma-separated string,
 /// decoded into a `RoleSet` (see its `TryFrom`), so every way of loading a
 /// user carries their current roles without a second query.
-const SELECT: &str = "SELECT id, email, display_name, password_hash, external_idp_subject, \
+const SELECT: &str = "SELECT id, email, display_name, job_title, password_hash, external_idp_subject, \
      department_id, manager_user_id, \
      (SELECT GROUP_CONCAT(ur.role_id ORDER BY ur.role_id) FROM user_roles ur \
       WHERE ur.user_id = users.id) AS roles, \
-     is_active, break_glass, created_at, updated_at FROM users";
+     (SELECT GROUP_CONCAT(ur.role_id) FROM user_roles ur \
+      WHERE ur.user_id = users.id AND ur.from_directory) AS directory_roles, \
+     is_active, directory_deactivated, break_glass, created_at, updated_at FROM users";
 
 /// Inserts a new user. `password_hash` must already be an Argon2id hash
 /// (or `None` for an SSO-only account) -- this layer never sees, hashes, or
@@ -116,12 +118,14 @@ pub async fn update(pool: &Pool, id: Uuid, patch: &UpdateUser) -> Result<Option<
             display_name = COALESCE(?, display_name), \
             department_id = COALESCE(?, department_id), \
             manager_user_id = COALESCE(?, manager_user_id), \
+            directory_deactivated = directory_deactivated AND NOT COALESCE(?, FALSE), \
             is_active = COALESCE(?, is_active) \
          WHERE id = ?",
     )
     .bind(&patch.display_name)
     .bind(patch.department_id)
     .bind(patch.manager_user_id)
+    .bind(patch.is_active)
     .bind(patch.is_active)
     .bind(id)
     .execute(pool)
@@ -291,6 +295,80 @@ pub async fn set_department_and_manager(
     sqlx::query("UPDATE users SET department_id = ?, manager_user_id = ? WHERE id = ?")
         .bind(department_id)
         .bind(manager_user_id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Grants and takes away roles that come from Entra ID. One an admin granted
+/// by hand is left alone either way. Returns what changed.
+pub async fn sync_directory_roles(
+    pool: &Pool,
+    user_id: Uuid,
+    grant: &[Role],
+    revoke: &[Role],
+) -> Result<(Vec<Role>, Vec<Role>), DbError> {
+    let mut tx = pool.begin().await?;
+    let (mut granted, mut revoked) = (Vec::new(), Vec::new());
+    for role in grant {
+        let added = sqlx::query(
+            "INSERT IGNORE INTO user_roles (user_id, role_id, from_directory) VALUES (?, ?, TRUE)",
+        )
+        .bind(user_id)
+        .bind(role)
+        .execute(&mut *tx)
+        .await?;
+        if added.rows_affected() > 0 {
+            granted.push(*role);
+        }
+    }
+    for role in revoke {
+        let removed = sqlx::query(
+            "DELETE FROM user_roles WHERE user_id = ? AND role_id = ? AND from_directory",
+        )
+        .bind(user_id)
+        .bind(role)
+        .execute(&mut *tx)
+        .await?;
+        if removed.rows_affected() > 0 {
+            revoked.push(*role);
+        }
+    }
+    tx.commit().await?;
+    Ok((granted, revoked))
+}
+
+/// What directory sync keeps up to date; `None` for a department or manager
+/// leaves it as it is.
+pub async fn set_directory_details(
+    pool: &Pool,
+    id: Uuid,
+    department_id: Option<Uuid>,
+    manager_user_id: Option<Uuid>,
+    job_title: Option<&str>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE users SET department_id = COALESCE(?, department_id), \
+             manager_user_id = COALESCE(?, manager_user_id), job_title = ? WHERE id = ?",
+    )
+    .bind(department_id)
+    .bind(manager_user_id)
+    .bind(job_title)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_active_from_directory(
+    pool: &Pool,
+    id: Uuid,
+    is_active: bool,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET is_active = ?, directory_deactivated = ? WHERE id = ?")
+        .bind(is_active)
+        .bind(!is_active)
         .bind(id)
         .execute(pool)
         .await?;

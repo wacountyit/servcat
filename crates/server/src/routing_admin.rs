@@ -6,13 +6,14 @@
 use serde::Serialize;
 use servcat_db::{
     Pool,
-    repositories::{approver_groups, departments, org_settings, users},
+    repositories::{approvals, approver_groups, departments, directory, org_settings, users},
 };
 use servcat_model::{ApproverGroup, OrgSettings, RoutingSettings, User, UserProfile};
 use uuid::Uuid;
 
 use crate::{
     audit_trail::{self, Entity},
+    directory::Run,
     error::ApiError,
 };
 
@@ -62,6 +63,41 @@ pub struct RoutingReport {
     pub users: Vec<RoutingIssue>,
     pub departments: Vec<DepartmentIssue>,
     pub fallback_configured: bool,
+    /// Open requests nobody active can decide.
+    pub stranded: Vec<StrandedRequest>,
+    /// Present while directory sync is on.
+    pub directory: Option<DirectoryReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StrandedRequest {
+    pub request_id: Uuid,
+    pub item: String,
+    pub approver: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectoryReport {
+    pub last_checked: Option<servcat_model::Timestamp>,
+    pub error: Option<String>,
+    pub exceptions: Vec<crate::directory::plan::Exception>,
+}
+
+async fn directory_report(pool: &Pool) -> Result<DirectoryReport, ApiError> {
+    let last = directory::last_run(pool).await?.map(Run::from);
+    let exceptions = match last.as_ref().and_then(|run| run.plan.as_ref()) {
+        Some(plan) => plan.exceptions.clone(),
+        None => directory::last_run_with_plan(pool)
+            .await?
+            .and_then(|run| Run::from(run).plan)
+            .map(|plan| plan.exceptions)
+            .unwrap_or_default(),
+    };
+    Ok(DirectoryReport {
+        last_checked: last.as_ref().map(|run| run.finished_at),
+        error: last.and_then(|run| run.error),
+        exceptions,
+    })
 }
 
 /// Every active user whose manager or department-head step wouldn't
@@ -101,7 +137,21 @@ pub async fn report(pool: &Pool) -> Result<RoutingReport, ApiError> {
             });
         }
     }
+    let mut stranded = Vec::new();
+    for (request_id, approver) in approvals::stranded(pool).await? {
+        stranded.push(StrandedRequest {
+            request_id,
+            item: servcat_approvals::item_name(pool, request_id).await?,
+            approver,
+        });
+    }
+    let directory = match settings.directory_sync {
+        true => Some(directory_report(pool).await?),
+        false => None,
+    };
     Ok(RoutingReport {
+        stranded,
+        directory,
         users: issues,
         departments: department_issues,
         fallback_configured: settings.fallback_approver_group_id.is_some(),

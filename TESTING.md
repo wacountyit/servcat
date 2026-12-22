@@ -55,6 +55,11 @@ They also cover life after submission (`lifecycle.rs`): following tickets in
 each system, webhook signatures and replays, withdrawing at every stage,
 questions that hold an approval, comments, emails, and the staff list.
 
+They also cover the Microsoft directory (`directory.rs`) against a stand-in
+for Entra ID and Graph: a new hire's first sign-in, checking before applying,
+department matching, leavers, mass deactivations being held, Graph failures,
+and roles from groups.
+
 They cover: the self-help gate (no attestation, a missing item, a stale
 version, an edited checklist, and an unknown bypass all get 422; a complete
 attestation or a valid bypass gets 200; urgent/request items are never
@@ -162,6 +167,20 @@ API; there is no frontend in this repo yet to click through.
 - [ ] Without `AZURE_TENANT_ID`/etc. set at all, `/auth/sso/*` routes
       return 404 rather than panicking, and `GET /config` reports
       `sso_enabled: false`.
+
+### Microsoft directory (needs a real tenant)
+
+- [ ] With `User.Read.All` (application) and admin consent, "Check for
+      changes now" at `/admin/directory` lists people, and says how many have
+      a manager. If it says managers couldn't be read, Microsoft may also
+      want `Directory.Read.All`.
+- [ ] Departments, managers and job titles in the list are right. Nothing
+      has changed until you apply it.
+- [ ] A new person's first sign-in gives them their department and manager.
+- [ ] Map a group to a role: its members have the role after signing in, and
+      lose it at the next sign-in after leaving the group.
+- [ ] Disable a test account in Entra ID: it's deactivated here and signed
+      out within 6 hours, or as soon as you check for changes and apply them.
 
 ### Organization branding
 

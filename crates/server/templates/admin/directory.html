@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Microsoft directory - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Microsoft directory</h1>
+{% include "admin/_subnav.html" %}
+
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">Not done: {{ err }}.</p>{% endif %}
+{% if let Some(msg) = message %}<p class="alert alert-success" role="status">{{ msg }}</p>{% endif %}
+{% if !available %}
+<p class="alert alert-warning">Microsoft sign-in isn't set up on this server, and everything here depends on it. See the AZURE_ settings in <code>.env.example</code>.</p>
+{% endif %}
+
+<section class="card" id="sync" aria-labelledby="sync-heading">
+  <h2 id="sync-heading" style="margin-top:0">Departments, managers and leavers</h2>
+  {% if enabled %}
+  <p><span class="badge badge-completed">On</span>
+    ServCat checks Entra ID every 6 hours.
+    {% if let Some(run) = last_run %}Last checked {{ run.when }}.{% endif %}</p>
+  {% else %}
+  <p>ServCat can take each person's department, manager and job title from Entra ID, and deactivate people who've been disabled there. Nothing changes until you've seen the list and applied it; after that it keeps itself up to date.</p>
+  <p class="hint">First, give ServCat's app registration the Microsoft Graph <em>application</em> permission <code>User.Read.All</code>, and grant admin consent.</p>
+  {% endif %}
+
+  {% if let Some(run) = last_run %}
+  {% if let Some(err) = run.error %}
+  <p class="alert alert-error" role="alert">The last sync {% if run.held %}was stopped{% else %}failed{% endif %} ({{ run.when }}). {{ err }}.{% if run.held %} Check for changes below, and apply them if they're right.{% endif %}</p>
+  {% endif %}
+  {% endif %}
+
+  {% if let Some(plan) = preview %}
+  <h3>What would change</h3>
+  <p>{{ plan.matched }} ServCat {% if plan.matched == 1 %}account{% else %}accounts{% endif %} found in Entra ID, {{ plan.with_manager }} with a manager there.{% if plan.unmatched > 0 %} {{ plan.unmatched }} only in ServCat, left alone.{% endif %}</p>
+  {% if plan.too_many %}<p class="alert alert-warning"><strong>That's a lot of people to deactivate.</strong> Make sure it's right before applying.</p>{% endif %}
+  {% if plan.changes.is_empty() %}<p>Nothing: everyone already matches.</p>{% endif %}
+  {% include "admin/_directory_plan.html" %}
+  <div class="row-form">
+    <form method="post" action="/admin/directory/apply"><button type="submit" class="primary">{% if enabled %}Apply{% else %}Apply and keep in sync{% endif %}</button></form>
+    <form method="post" action="/admin/directory/check"><button type="submit" class="secondary">Check again</button></form>
+  </div>
+  {% else %}
+  {% if available %}
+  <form method="post" action="/admin/directory/check"><button type="submit" class="{% if enabled %}secondary{% else %}primary{% endif %}">Check for changes now</button></form>
+  {% endif %}
+  {% if let Some(run) = last_run %}
+  {% if run.applied %}
+  {% if let Some(plan) = run.plan %}
+  <h3>Last sync{% if !run.automatic %}, by hand{% endif %}</h3>
+  {% if plan.changes.is_empty() %}<p class="hint">Nothing needed changing.</p>{% endif %}
+  {% include "admin/_directory_plan.html" %}
+  {% endif %}
+  {% endif %}
+  {% endif %}
+  {% endif %}
+
+  {% if enabled %}
+  <form method="post" action="/admin/directory/turn-off" style="margin-top:14px"><button type="submit" class="link-button">Turn off directory sync</button></form>
+  {% endif %}
+</section>
+
+{% if !departments.is_empty() %}
+<section class="card" id="departments" aria-labelledby="departments-heading">
+  <h2 id="departments-heading" style="margin-top:0">Departments in Entra ID</h2>
+  <p class="hint">Departments with the same name match by themselves. Choose where the others go.</p>
+  <form method="post" action="/admin/directory/departments" class="stacked-form">
+    <div class="audit-scroll">
+    <table>
+      <thead><tr><th scope="col">In Entra ID</th><th scope="col">People</th><th scope="col">In ServCat</th></tr></thead>
+      <tbody>
+        {% for d in departments %}
+        <tr>
+          <td>{{ d.name }}{% if d.unmatched %} <span class="badge badge-needs_reply">Not matched</span>{% endif %}<input type="hidden" name="name" value="{{ d.name }}"></td>
+          <td>{{ d.people }}</td>
+          <td><select name="target" aria-label="ServCat department for {{ d.name }}">
+            {% for c in d.choices %}<option value="{{ c.value }}" {% if c.selected %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+          </select></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div><button type="submit" class="primary">Save departments</button></div>
+  </form>
+</section>
+{% endif %}
+
+<section class="card" id="roles" aria-labelledby="roles-heading">
+  <h2 id="roles-heading" style="margin-top:0">Roles from groups</h2>
+  <p>Give a ServCat role to everyone in an Entra ID group, or with an app role. It's applied each time someone signs in with Microsoft, and taken away the same way. Roles you've given by hand on the <a href="/admin/users">Users</a> page aren't affected.</p>
+  {% if !roles.is_empty() %}
+  <div class="audit-scroll">
+  <table>
+    <thead><tr><th scope="col">Group or app role</th><th scope="col">Role</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+    <tbody>
+      {% for r in roles %}
+      <tr>
+        <td>{% if !r.description.is_empty() %}{{ r.description }}<br>{% endif %}<code>{{ r.claim_value }}</code></td>
+        <td>{{ r.role_label }}</td>
+        <td><form method="post" action="/admin/directory/roles/remove" class="inline-form">
+          <input type="hidden" name="claim_value" value="{{ r.claim_value }}">
+          <input type="hidden" name="role" value="{{ r.role }}">
+          <button type="submit" class="link-button" aria-label="Remove {{ r.role_label }} from {{ r.claim_value }}">Remove</button>
+        </form></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <form method="post" action="/admin/directory/roles" class="row-form">
+    <label>Group object ID, or app role value <input type="text" name="claim_value" required maxlength="255"></label>
+    <label>Gives the role
+      <select name="role" required>
+        {% for c in grantable %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>What it's called (optional) <input type="text" name="description" maxlength="255" placeholder="e.g. IT Service Desk"></label>
+    <button type="submit" class="secondary">Add</button>
+  </form>
+  <p class="hint">Groups only arrive if the app registration sends them: under Token configuration, add a groups claim and choose "Groups assigned to the application". App roles need no extra setup.</p>
+</section>
+{% endblock %}

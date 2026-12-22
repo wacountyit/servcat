@@ -8,7 +8,7 @@ use servcat_db::Pool;
 
 use crate::{
     audit_check::AuditWatch, config::AppConfig, connector_registry::ConnectorRegistry,
-    sso::SsoService,
+    directory::Directory, sso::SsoService,
 };
 
 #[derive(Clone)]
@@ -30,4 +30,6 @@ pub struct AppState {
     /// `None` when Entra ID SSO env vars aren't configured -- `/auth/sso/*`
     /// routes then respond 404 instead of panicking.
     pub sso: Option<Arc<SsoService>>,
+    /// Present exactly when `sso` is: it uses the same app registration.
+    pub directory: Option<Arc<Directory>>,
 }

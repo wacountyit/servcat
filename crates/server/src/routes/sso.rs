@@ -12,6 +12,7 @@ use crate::{
     audit_trail::{self, Entity},
     auth::{self, TokenResponse},
     client_info::ClientInfo,
+    directory,
     error::ApiError,
     sso::AuthenticatedIdentity,
     state::AppState,
@@ -55,7 +56,7 @@ async fn callback(
     };
 
     let identity = sso.complete_login(&code, &state_param).await?;
-    let user = provision_or_link_user(&state, &identity).await?;
+    let (user, is_new) = provision_or_link_user(&state, &identity).await?;
     if !user.is_active {
         audit_trail::record_failed_login(
             &state.pool,
@@ -67,6 +68,11 @@ async fn callback(
         .await?;
         return Err(ApiError::Unauthorized);
     }
+
+    if is_new {
+        directory::welcome(&state, &user).await;
+    }
+    directory::apply_roles(&state.pool, &user, &identity.memberships).await?;
 
     let handoff_code = sso.issue_handoff_code(user.id);
     let redirect_url = format!("{}?code={}", sso.frontend_redirect_url(), handoff_code);
@@ -82,14 +88,16 @@ async fn callback(
 /// the tenant side) is what makes auto-provisioning safe here -- this is not
 /// the same thing as the local self-registration path, which stays behind
 /// `allow_local_signup`.
+///
+/// The flag is whether this is their first sign-in.
 async fn provision_or_link_user(
     state: &AppState,
     identity: &AuthenticatedIdentity,
-) -> Result<User, ApiError> {
+) -> Result<(User, bool), ApiError> {
     if let Some(user) =
         users::get_by_external_idp_subject(&state.pool, &identity.external_idp_subject).await?
     {
-        return Ok(user);
+        return Ok((user, false));
     }
 
     if let Some(user) = users::get_by_email(&state.pool, &identity.email).await? {
@@ -104,7 +112,7 @@ async fn provision_or_link_user(
                 .await?
                 .ok_or_else(|| ApiError::NotFound("user not found".into()))?;
         record_sso_account(state, "user.sso_link", &linked).await?;
-        return Ok(linked);
+        return Ok((linked, true));
     }
 
     let created = users::create(
@@ -123,7 +131,7 @@ async fn provision_or_link_user(
     )
     .await?;
     record_sso_account(state, "user.sso_create", &created).await?;
-    Ok(created)
+    Ok((created, true))
 }
 
 async fn record_sso_account(state: &AppState, action: &str, user: &User) -> Result<(), ApiError> {

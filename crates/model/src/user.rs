@@ -137,6 +137,8 @@ pub struct User {
     pub id: Id,
     pub email: String,
     pub display_name: String,
+    /// Kept up to date from Entra ID, if directory sync is on.
+    pub job_title: Option<String>,
     /// Argon2id hash. `None` for SSO-only accounts.
     #[serde(skip_serializing)]
     pub password_hash: Option<String>,
@@ -145,7 +147,14 @@ pub struct User {
     pub manager_user_id: Option<Id>,
     #[sqlx(try_from = "Option<String>")]
     pub roles: RoleSet,
+    /// Those of `roles` that came from an Entra ID group or app role.
+    #[sqlx(try_from = "Option<String>")]
+    #[serde(skip)]
+    pub directory_roles: RoleSet,
     pub is_active: bool,
+    /// Deactivated by directory sync, which will also undo it.
+    #[serde(skip)]
+    pub directory_deactivated: bool,
     /// May sign in with a password even when `OrgSettings::sso_only` is on.
     pub break_glass: bool,
     pub created_at: Timestamp,
@@ -184,6 +193,7 @@ pub struct UserProfile {
     pub id: Id,
     pub email: String,
     pub display_name: String,
+    pub job_title: Option<String>,
     pub department_id: Option<Id>,
     pub manager_user_id: Option<Id>,
     /// The most privileged role held -- kept for API clients written
@@ -200,6 +210,7 @@ impl From<User> for UserProfile {
             id: u.id,
             email: u.email,
             display_name: u.display_name,
+            job_title: u.job_title,
             department_id: u.department_id,
             manager_user_id: u.manager_user_id,
             role: u.roles.primary(),

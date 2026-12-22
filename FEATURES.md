@@ -39,7 +39,8 @@ Pages, by role:
   `/approvals` (decide anything resolved to you, regardless of role --
   same as the JSON API), `/account/notifications` (which emails you get).
 - **Agent and admin**: `/staff/requests`, every request, with filters.
-- **Admin** (`/admin/users`, `/admin/departments`, `/admin/catalog`,
+- **Admin** (`/admin/users`, `/admin/departments`, `/admin/directory`,
+  `/admin/routing`, `/admin/catalog`,
   `/admin/workflows`, `/admin/dispatch`, `/admin/settings`,
   `/admin/audit-log`): user/
   department/catalog management, org branding/signup toggle, workflow
@@ -121,8 +122,43 @@ approver group (set at `/admin/routing`); without one it's refused with a
 409 naming the specific reason (shown to staff; requesters see who to
 contact). `/admin/routing` (and `GET /api/admin/routing-issues`) lists
 users whose manager, department, or department head is missing, with a bulk
-fix. A fresh install's bootstrap admin has no manager or department, so its
+fix, and open requests whose approvers have all been deactivated. With
+directory sync on (below), it leads with what to fix in Entra ID. A fresh
+install's bootstrap admin has no manager or department, so its
 requests need routing set up first -- or start with `SEED_DEMO_DATA=true`.
+
+## Microsoft directory
+
+`/admin/directory` keeps people's details right from Entra ID. It uses the
+same app registration as Microsoft sign-in.
+
+**Departments, managers and leavers.** Give the app registration the
+Microsoft Graph *application* permission `User.Read.All` with admin consent,
+then "Check for changes now" lists what would change. Applying it turns the
+sync on; it then runs every 6 hours. If anything changed since you looked,
+you're asked to look again.
+
+- Department, manager and job title follow Entra ID. A blank department or
+  manager there never erases one set in ServCat.
+- Departments match by name. Point the others at a ServCat department, add
+  them as new ones, or leave them out.
+- A manager without a ServCat account gets one, so approvals reach them.
+  Nobody else is added until they sign in; a new hire's first sign-in looks
+  up their department and manager straight away.
+- People disabled or deleted in Entra ID are deactivated and signed out, and
+  reactivated if they're enabled again. Emergency accounts, the last admin,
+  and accounts that exist only in ServCat are left alone.
+- A sync that would deactivate more than 10% of people (and more than 5)
+  changes nothing and emails the admins, until one of them applies it.
+
+**Roles from groups.** Map a group's object ID, or an app role's value, to a
+role. It's granted at sign-in and taken away at the first sign-in without it;
+roles given by hand stay. For groups, add a groups claim to the app
+registration and choose "Groups assigned to the application". Microsoft
+leaves the list out for people in more than 200 groups; ServCat then takes
+nothing away and says so in the audit log.
+
+Everything it changes is in the audit log.
 
 ## Ticket dispatch
 
@@ -281,7 +317,8 @@ Two ways in, both ending in the same access/refresh JWT pair:
   A first-time sign-in matches or creates the local `User` row:
   `external_idp_subject` if this person has signed in before; otherwise by
   email, linking a password-less account an admin pre-created for them;
-  otherwise auto-provisioning a new `requester` account. Auto-provisioning
+  otherwise auto-provisioning a new `requester` account, plus any roles
+  their groups give (see "Microsoft directory"). Auto-provisioning
   is safe here because Entra ID (via app assignment / conditional access)
   is what actually gates who can complete a login at all, a materially
   different trust boundary than the local self-registration path.
@@ -374,5 +411,7 @@ payloads, the audit log, or anything else on-disk.
   created since are followed.
 - **Workflows can't be edited**, only created and published; a ticket's
   target and field mapping can be corrected from the Dispatch page.
-- **Directory sync**: roles, managers and departments are set by hand.
-  Nothing reads Entra ID groups; a first SSO login is a plain requester.
+- **Roles from Entra ID change only at sign-in.** Someone removed from a
+  group keeps the role until they next sign in, up to 14 days or longer if
+  they use ServCat regularly. To end it now, remove the role on the Users
+  page. Disabled accounts don't wait for this; the sync signs them out.

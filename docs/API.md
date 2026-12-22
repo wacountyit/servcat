@@ -61,8 +61,14 @@ via a session cookie instead, and isn't listed here.
 | GET/PUT | `/api/catalog/{id}/approval-steps` | user/admin | a service's approval chain, e.g. `{"steps": ["manager", "department_head", "finance"]}` |
 | PATCH | `/api/departments/{id}/head` | admin | set head, delegate, `delegation_active` |
 | GET | `/api/departments/{id}/members` | admin | users in the department |
-| GET | `/api/admin/routing-issues` | admin | users/departments whose approvals can't be routed, by reason |
+| GET | `/api/admin/routing-issues` | admin | users/departments whose approvals can't be routed, by reason; `stranded` requests; and `directory` exceptions while the sync is on |
 | PUT | `/api/admin/routing-settings` | admin | fallback group, support contact, head escalation, reminder days, delegate escalation |
+| GET | `/api/admin/directory` | admin | directory sync status: whether it's on, the last run, the changes last checked, and both kinds of mapping |
+| POST | `/api/admin/directory/check` | admin | work out what a sync would change, without changing it |
+| POST | `/api/admin/directory/apply` | admin | apply what was checked and turn the sync on; 409 if nothing was checked or it has changed since |
+| POST | `/api/admin/directory/turn-off` | admin | turn the sync off |
+| PUT | `/api/admin/directory/role-mappings` | admin | replace the list of `{"claim_value", "role", "description"}` |
+| PUT | `/api/admin/directory/departments` | admin | `{"directory_name", "target"}`; target is `same_name`, `none`, `create` or a department id |
 | GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
 | PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
 | GET | `/api/staff/requests` | agent, admin | every submitted request, newest first (`?page=`, `?page_size=`; filters `q`, `state` (`open`, `finished`, `needs_reply` or a status), `item`, `department`, `from`, `to`, `stuck` (days)) |

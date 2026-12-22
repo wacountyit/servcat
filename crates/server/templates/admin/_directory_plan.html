@@ -1,0 +1,12 @@
+{% for g in plan.changes %}
+<details {% if g.open %}open{% endif %}>
+  <summary>{{ g.heading }}</summary>
+  <ul>{% for line in g.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+</details>
+{% endfor %}
+{% if !plan.exceptions.is_empty() %}
+<details open>
+  <summary>Needs attention: {{ plan.exceptions.len() }}</summary>
+  <ul>{% for line in plan.exceptions %}<li>{{ line }}</li>{% endfor %}</ul>
+</details>
+{% endif %}

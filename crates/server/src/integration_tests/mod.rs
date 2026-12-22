@@ -16,6 +16,7 @@
 mod approval_chains;
 mod audit;
 mod audit_tamper;
+mod directory;
 mod dispatch;
 mod harness;
 mod lifecycle;

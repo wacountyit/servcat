@@ -8,13 +8,14 @@
 <p class="alert alert-error" role="alert">{{ err }}</p>
 {% endif %}
 <p class="hint">Everyone can request services; check any additional roles. A user's permissions are the combination of all their roles. See <a href="/admin/routing">Approval routing</a> for users whose manager, department, or department head is missing.</p>
+{% if directory_sync %}<p class="hint">Departments and managers come from <a href="/admin/directory">Entra ID</a>, and changes made here to someone who has them there are undone at the next sync.</p>{% endif %}
 
 {% for u in users %}
 <div class="card user-row{% if !u.is_active %} user-inactive{% endif %}">
   <div class="user-row-header">
     <div>
       <strong>{{ u.display_name }}</strong> <span class="hint">{{ u.email }}</span>
-      <div class="hint">{{ u.role_labels }}{% if u.break_glass %} &middot; Emergency account{% endif %}{% if !u.is_active %} &middot; Deactivated{% endif %}</div>
+      <div class="hint">{% if let Some(title) = u.job_title %}{{ title }} &middot; {% endif %}{{ u.role_labels }}{% if u.break_glass %} &middot; Emergency account{% endif %}{% if !u.is_active %} &middot; Deactivated{% endif %}</div>
     </div>
     {% if u.is_active && u.id != current_user_id %}
     <form method="post" action="/admin/users/{{ u.id }}/deactivate" class="inline-form">
@@ -29,7 +30,7 @@
       <legend class="field-label">Roles for {{ u.display_name }}</legend>
       <label class="choice"><input type="checkbox" checked disabled> Requester (everyone)</label>
       {% for r in u.roles %}
-      <label class="choice"><input type="checkbox" name="role" value="{{ r.value }}" {% if r.checked %}checked{% endif %}> {{ r.label }}</label>
+      <label class="choice"><input type="checkbox" name="role" value="{{ r.value }}" {% if r.checked %}checked{% endif %}> {{ r.label }}{% if r.from_directory %} (from Microsoft){% endif %}</label>
       {% endfor %}
     </fieldset>
     {% if u.has_password %}

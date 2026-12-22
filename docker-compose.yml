@@ -70,6 +70,8 @@ services:
       AZURE_CLIENT_SECRET: ${AZURE_CLIENT_SECRET:-}
       AZURE_REDIRECT_URI: ${AZURE_REDIRECT_URI:-}
       SSO_FRONTEND_REDIRECT_URL: ${SSO_FRONTEND_REDIRECT_URL:-}
+      AZURE_LOGIN_URL: ${AZURE_LOGIN_URL:-}
+      MICROSOFT_GRAPH_URL: ${MICROSOFT_GRAPH_URL:-}
       # SMTP relay for approval-notification emails and self-service
       # password reset -- both features silently degrade to "unavailable"
       # (see crates/server/src/main.rs) rather than fail if these are unset.

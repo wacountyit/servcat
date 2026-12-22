@@ -7,6 +7,25 @@
 {% if let Some(err) = error %}<p class="alert alert-error" role="alert">{{ err }}</p>{% endif %}
 {% if let Some(msg) = message %}<p class="alert alert-success" role="status">{{ msg }}</p>{% endif %}
 
+{% if let Some(d) = report.directory %}
+<section class="card" id="directory" aria-labelledby="directory-heading">
+  <h2 id="directory-heading" style="margin-top:0">From Entra ID</h2>
+  <p>Departments and managers come from Entra ID, so fix them there.{% if let Some(when) = directory_checked %} Last checked {{ when }}.{% endif %} <a href="/admin/directory">Microsoft directory</a></p>
+  {% if let Some(err) = d.error %}<p class="alert alert-error" role="alert">The last sync didn't work: {{ err }}.</p>{% endif %}
+  {% if d.exceptions.is_empty() %}<p class="hint">Nothing there needs attention.</p>{% else %}
+  <ul>{% for e in d.exceptions %}<li>{{ e.detail }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if !report.stranded.is_empty() %}
+<section class="card" id="stranded" aria-labelledby="stranded-heading">
+  <h2 id="stranded-heading" style="margin-top:0">Requests waiting on someone who's left</h2>
+  <p class="hint">Everyone who could approve these has been deactivated. Withdraw the request and ask the requester to submit it again, or reactivate the approver.</p>
+  <ul>{% for s in report.stranded %}<li><a href="/requests/{{ s.request_id }}">{{ s.item }}</a>, waiting on {{ s.approver }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
 <section class="card" id="issues" aria-labelledby="issues-heading">
   <h2 id="issues-heading" style="margin-top:0">Users whose approvals can't be routed</h2>
   {% if report.users.is_empty() %}
@@ -14,7 +33,7 @@
   {% else %}
   <p class="hint">
     {% if report.fallback_configured %}Their requests currently go to the fallback approver group instead.{% else %}Requests from these users fail with "can't be routed for approval" until this is fixed, because no fallback approver group is set below.{% endif %}
-    Check the users to fix, then choose a department and/or manager.
+    {% if report.directory.is_none() %}Check the users to fix, then choose a department and/or manager.{% endif %}
   </p>
   <form method="post" action="/admin/routing/bulk" class="stacked-form">
     <table>
@@ -29,6 +48,10 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if report.directory.is_some() %}
+    <details><summary>Fix by hand</summary>
+    <p class="hint">Set these here only for people without a department or manager in Entra ID. For anyone else, the next sync puts back what Entra ID says.</p>
+    {% endif %}
     <div class="row-form">
       <label>Set department
         <select name="department_id">
@@ -44,6 +67,7 @@
       </label>
       <button type="submit" class="primary">Apply to checked users</button>
     </div>
+    {% if report.directory.is_some() %}</details>{% endif %}
   </form>
   {% endif %}
   {% if !report.departments.is_empty() %}

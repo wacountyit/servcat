@@ -217,3 +217,20 @@ pub async fn is_involved_approver(
     .await?;
     Ok(row.is_some())
 }
+
+/// Open requests whose every remaining approver has been deactivated:
+/// `(request, one of the approvers)`.
+pub async fn stranded(pool: &Pool) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT wi.id, MIN(u.display_name) FROM workflow_instances wi \
+         JOIN pending_approvals pa ON pa.workflow_instance_id = wi.id AND pa.status = 'pending' \
+         JOIN users u ON u.id = pa.approver_user_id \
+         LEFT JOIN departments d ON d.head_user_id = u.id AND d.delegation_active \
+         LEFT JOIN users cover ON cover.id = d.delegate_user_id AND cover.is_active \
+         WHERE wi.status = 'awaiting_approval' \
+         GROUP BY wi.id HAVING SUM(u.is_active) = 0 AND COUNT(cover.id) = 0 \
+         ORDER BY MIN(pa.created_at)",
+    )
+    .fetch_all(pool)
+    .await?)
+}

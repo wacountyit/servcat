@@ -57,7 +57,7 @@ pub async fn record(
 /// without changing anything records nothing.
 pub async fn record_change<T: Serialize>(
     pool: &Pool,
-    actor: Uuid,
+    actor: impl Into<Option<Uuid>>,
     action: &str,
     entity: Entity<'_>,
     before: &T,
@@ -68,7 +68,7 @@ pub async fn record_change<T: Serialize>(
         return Ok(());
     }
     let metadata = json!({ "changes": changes });
-    record(pool, Some(actor), action, entity, metadata).await
+    record(pool, actor.into(), action, entity, metadata).await
 }
 
 fn changes<T: Serialize>(before: &T, after: &T) -> Map<String, JsonValue> {

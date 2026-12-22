@@ -33,6 +33,20 @@ fn admin_api_routes(id: &str) -> Vec<(Method, String, Option<serde_json::Value>)
                 json!({ "fallback_approver_group_id": null, "support_contact": null, "approval_reminder_days": 3, "escalate_to_delegate": true }),
             ),
         ),
+        (Method::GET, "/api/admin/directory".into(), None),
+        (Method::POST, "/api/admin/directory/check".into(), None),
+        (Method::POST, "/api/admin/directory/apply".into(), None),
+        (Method::POST, "/api/admin/directory/turn-off".into(), None),
+        (
+            Method::PUT,
+            "/api/admin/directory/role-mappings".into(),
+            Some(json!([])),
+        ),
+        (
+            Method::PUT,
+            "/api/admin/directory/departments".into(),
+            Some(json!({ "directory_name": "X", "target": "none" })),
+        ),
         (Method::GET, "/api/approver-groups".into(), None),
         (
             Method::POST,
@@ -74,6 +88,7 @@ const ADMIN_PAGES: &[&str] = &[
     "/admin/users",
     "/admin/departments",
     "/admin/routing",
+    "/admin/directory",
     "/admin/catalog",
     "/admin/workflows",
     "/admin/settings",

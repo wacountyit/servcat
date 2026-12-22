@@ -25,6 +25,8 @@ async fn setup() -> Option<TestApp> {
         client_secret: "s".into(),
         redirect_uri: "https://servcat.example/api/auth/sso/callback".into(),
         frontend_redirect_url: "https://servcat.example/login/sso/complete".into(),
+        login_url: "http://127.0.0.1:9".into(),
+        graph_url: "http://127.0.0.1:9".into(),
     })));
     app.router = crate::routes::build_router(app.state.clone());
     Some(app)
