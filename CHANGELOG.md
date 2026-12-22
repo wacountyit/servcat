@@ -1,10 +1,11 @@
 # Changelog
 
 All notable changes to this project are documented here. Format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project has
-not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-22
 
 ### Fixed
 
@@ -175,6 +176,8 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 - Added a Content-Security-Policy and other security headers to every
   response; uploaded seals are served sandboxed so script in an SVG can't run.
 
+## [0.1.1] - 2026-10-01
+
 ### Added
 
 - Multi-role users (`user_roles`, new `department_head` role): permissions
@@ -191,7 +194,6 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   optional fallback approver group, and `/admin/routing` to find and bulk
   fix users with incomplete routing.
 - Optional demo data (`SEED_DEMO_DATA`, `DEMO_USER_PASSWORD`).
-
 - Structured intake forms: `Group` workflow steps (several fields on one
   screen) and new field types (`yes_no`, `checkbox`, `checkbox_group`,
   `radio`, `file`), `show_if` follow-up fields, per-field help, file type/
@@ -213,6 +215,16 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   checklists, applied to existing installs once and only where untouched.
 - Migrations 0011-0013, reversible.
 - Database-backed integration tests (`TEST_DATABASE_URL`, see TESTING.md).
+
+### Fixed
+
+- Catalog search/category filtering never worked: `catalog_search.js` was
+  never served, and `[hidden]` lost to rules that set `display`, so cards
+  couldn't be hidden anyway.
+
+## [0.1.0] - 2026-09-18
+
+### Added
 
 - Workflow engine (`workflow-engine`): a pure graph interpreter over
   admin-authored `WorkflowDefinition`s (`Question`, `Branch`,
@@ -304,10 +316,6 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   submitted instead of discarding it.
 
 ### Fixed
-
-- Catalog search/category filtering never worked: `catalog_search.js` was
-  never served, and `[hidden]` lost to rules that set `display`, so cards
-  couldn't be hidden anyway.
 
 - The workflow graph builder's step cards were absolutely positioned on a
   fixed-height canvas, so they could overflow their container and overlap
@@ -406,3 +414,8 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
   `cargo check`/`test`/`clippy` result before and after) so `ci.yml`'s
   `cargo fmt --all -- --check` job could become a required gate instead of
   an advisory one.
+
+[Unreleased]: https://github.com/wacountyit/servcat/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/wacountyit/servcat/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/wacountyit/servcat/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/wacountyit/servcat/releases/tag/v0.1.0
