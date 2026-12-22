@@ -50,4 +50,4 @@ futures-util = { version = "0.3", default-features = false }
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
 # Signs ID tokens for the stand-in Entra ID in tests.
-rsa = "0.9"
+rsa = "0.10"
