@@ -102,7 +102,10 @@ async fn an_outage_delays_every_ticket_but_loses_and_duplicates_none() {
             "{}",
             page.body
         );
-        assert!(!page.body.contains("503"), "requesters don't see errors");
+        // Not just "503": the page is full of random ids, which can contain it.
+        let error = "HTTP 503";
+        assert!(t.last_error.unwrap().contains(error));
+        assert!(!page.body.contains(error), "requesters don't see errors");
     }
     // Not due yet: nothing is attempted.
     app.deliver().await;
