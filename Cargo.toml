@@ -45,7 +45,7 @@ sqlx = { version = "0.8", default-features = false, features = [
 ] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 url = "2"
-base64 = "0.22"
+base64 = "0.23"
 tera = "1"
 jsonwebtoken = "9"
 argon2 = "0.6"
