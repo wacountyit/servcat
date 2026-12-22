@@ -57,7 +57,6 @@ test('a form with mistakes', async ({ browser, request }) => {
 });
 
 test('admins', async ({ browser, request }) => {
-  test.setTimeout(120_000);
   const call = await api(request, 'admin');
   const [item] = await call('GET', '/api/catalog');
   const [workflow] = await call('GET', '/api/workflow-definitions');
