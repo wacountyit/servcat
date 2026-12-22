@@ -49,7 +49,7 @@ base64 = "0.23"
 tera = "1"
 jsonwebtoken = "9"
 argon2 = "0.6"
-rand = "0.8"
+rand = "0.10"
 axum = { version = "0.8", features = ["macros"] }
 tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "set-header", "trace", "timeout"] }
