@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Id, Timestamp, sql_enum::sql_string_enum};
+use crate::{Id, Role, Timestamp, sql_enum::sql_string_enum};
 
 /// Unit for a catalog item's `target_value` -- a *target*, not a
 /// guarantee, for how long fulfilling a request typically takes.
@@ -136,6 +136,8 @@ pub struct ServiceCatalogItem {
     pub sort_order: i32,
     pub workflow_definition_id: Id,
     pub is_active: bool,
+    /// Only shown to its `ItemAudience` (and to admins and agents).
+    pub is_restricted: bool,
     pub created_by: Option<Id>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -162,6 +164,15 @@ impl ServiceCatalogItem {
             .map(|json| json.0.clone())
             .unwrap_or_default()
     }
+}
+
+/// Who sees a restricted catalog item. Matching any one is enough.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemAudience {
+    #[serde(default)]
+    pub department_ids: Vec<Id>,
+    #[serde(default)]
+    pub roles: Vec<Role>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -250,6 +261,7 @@ mod tests {
             sort_order: 0,
             workflow_definition_id: uuid::Uuid::nil(),
             is_active: true,
+            is_restricted: false,
             created_by: None,
             created_at: now,
             updated_at: now,

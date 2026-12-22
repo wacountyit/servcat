@@ -6,12 +6,19 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use servcat_db::repositories::{catalog, checklists};
 use servcat_model::{
-    ChecklistReport, ChecklistWithItems, NewServiceCatalogItem, ReplaceChecklist, Role,
-    ServiceCatalogItem, UpdateServiceCatalogItem,
+    ChecklistReport, ChecklistWithItems, ItemAudience, NewServiceCatalogItem, ReplaceChecklist,
+    Role, ServiceCatalogItem, UpdateServiceCatalogItem,
 };
 use uuid::Uuid;
 
-use crate::{admin_ops, auth::AuthUser, error::ApiError, self_help, state::AppState};
+use crate::{
+    admin_ops,
+    auth::AuthUser,
+    catalog_access::{self, active_item},
+    error::ApiError,
+    self_help,
+    state::AppState,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -27,6 +34,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/catalog/{id}/approval-steps",
             get(get_approval_steps).put(put_approval_steps),
+        )
+        .route(
+            "/catalog/{id}/visibility",
+            get(get_visibility).put(put_visibility),
         )
 }
 
@@ -44,7 +55,11 @@ async fn list(
     // Only admins/agents get to see retired/draft items; everyone else only
     // ever sees what's actually available to request.
     let include_inactive = query.include_inactive && auth_user.0.is_staff();
-    Ok(Json(catalog::list(&state.pool, include_inactive).await?))
+    Ok(Json(if include_inactive {
+        catalog::list(&state.pool, true).await?
+    } else {
+        catalog_access::visible(&state.pool, &auth_user.0).await?
+    }))
 }
 
 async fn create(
@@ -79,13 +94,6 @@ async fn deactivate(
     admin_ops::deactivate_item(&state.pool, &auth_user.0, id).await
 }
 
-async fn active_item(state: &AppState, id: Uuid) -> Result<ServiceCatalogItem, ApiError> {
-    catalog::get_by_id(&state.pool, id)
-        .await?
-        .filter(|item| item.is_active)
-        .ok_or_else(|| ApiError::NotFound("service catalog item not found".into()))
-}
-
 #[derive(Serialize)]
 struct ChecklistView {
     /// Whether starting a request for this item currently needs an
@@ -103,7 +111,7 @@ async fn get_checklist(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ChecklistView>, ApiError> {
-    let item = active_item(&state, id).await?;
+    let item = active_item(&state.pool, &auth_user.0, id).await?;
     let checklist = checklists::get_for_service(&state.pool, item.id).await?;
     let gating = self_help::gating_checklist(&item, checklist.as_ref());
     let checked_item_ids = match gating {
@@ -138,7 +146,7 @@ async fn save_progress(
     Path(id): Path<Uuid>,
     Json(req): Json<ProgressRequest>,
 ) -> Result<Json<ProgressResponse>, ApiError> {
-    let item = active_item(&state, id).await?;
+    let item = active_item(&state.pool, &auth_user.0, id).await?;
     let checklist = checklists::get_for_service(&state.pool, item.id).await?;
     let gating = self_help::gating_checklist(&item, checklist.as_ref())
         .ok_or_else(|| ApiError::NotFound("this service has no self-help checklist".into()))?;
@@ -217,10 +225,13 @@ struct ApprovalStepsView {
 }
 
 async fn get_approval_steps(
-    _auth_user: AuthUser,
+    auth_user: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApprovalStepsView>, ApiError> {
+    if !auth_user.0.is_staff() {
+        active_item(&state.pool, &auth_user.0, id).await?;
+    }
     let steps: Vec<servcat_model::ApprovalStepSpec> =
         servcat_db::repositories::approval_chains::service_steps(&state.pool, id)
             .await?
@@ -261,4 +272,31 @@ async fn put_approval_steps(
         label: servcat_model::chain_label(&specs),
         steps: specs.iter().map(|s| s.to_string()).collect(),
     }))
+}
+
+/// `null` for a service everyone sees.
+async fn get_visibility(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Option<ItemAudience>>, ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    let item = catalog::get_by_id(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
+    Ok(Json(if item.is_restricted {
+        Some(catalog::audience(&state.pool, id).await?)
+    } else {
+        None
+    }))
+}
+
+async fn put_visibility(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(audience): Json<Option<ItemAudience>>,
+) -> Result<(), ApiError> {
+    auth_user.require_role(&[Role::Admin])?;
+    catalog_access::set_audience(&state.pool, &auth_user.0, id, audience).await
 }

@@ -8,9 +8,8 @@ use servcat_db::{
     repositories::{catalog, departments, org_settings, users, workflow_definitions},
 };
 use servcat_model::{
-    Department, NewDepartment, NewServiceCatalogItem, NewWorkflowDefinition, OrgSettings,
-    ServiceCatalogItem, UpdateDepartment, UpdateOrgSettings, UpdateServiceCatalogItem, User,
-    WorkflowDefinition,
+    Department, NewDepartment, NewServiceCatalogItem, OrgSettings, ServiceCatalogItem,
+    UpdateDepartment, UpdateOrgSettings, UpdateServiceCatalogItem, User,
 };
 use uuid::Uuid;
 
@@ -21,7 +20,6 @@ use crate::{
 };
 
 const ITEM: &str = "service_catalog_item";
-const WORKFLOW: &str = "workflow_definition";
 const DEPARTMENT: &str = "department";
 
 pub async fn create_item(
@@ -29,6 +27,13 @@ pub async fn create_item(
     actor: &User,
     new: &NewServiceCatalogItem,
 ) -> Result<ServiceCatalogItem, ApiError> {
+    // A draft can still change, and might not work yet.
+    if workflow_definitions::get_by_id(pool, new.workflow_definition_id)
+        .await?
+        .is_none_or(|w| !w.is_published)
+    {
+        return Err(ApiError::BadRequest("choose a published workflow".into()));
+    }
     let item = catalog::create(pool, new, actor.id).await?;
     audit_trail::record(
         pool,
@@ -98,60 +103,6 @@ pub async fn load_starter_catalog(
         .await?;
     }
     Ok(summary)
-}
-
-pub fn workflow_name(definition: &WorkflowDefinition) -> String {
-    format!("{} v{}", definition.name, definition.version)
-}
-
-pub async fn create_workflow(
-    pool: &Pool,
-    actor: &User,
-    new: &NewWorkflowDefinition,
-) -> Result<WorkflowDefinition, ApiError> {
-    let created = workflow_definitions::create(pool, new, actor.id).await?;
-    // The steps themselves never change once created, so they can always be
-    // read from the workflow.
-    audit_trail::record(
-        pool,
-        Some(actor.id),
-        "workflow_definition.create",
-        Entity::new(WORKFLOW, created.id, &workflow_name(&created)),
-        json!({
-            "steps": created.graph.steps.len(),
-            "target_system": created.target_system,
-            "field_mapping": created.field_mapping,
-        }),
-    )
-    .await?;
-    Ok(created)
-}
-
-pub async fn set_workflow_published(
-    pool: &Pool,
-    actor: &User,
-    id: Uuid,
-    published: bool,
-) -> Result<(), ApiError> {
-    let definition = workflow_definitions::get_by_id(pool, id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("workflow not found".into()))?;
-    if definition.is_published == published {
-        return Ok(());
-    }
-    workflow_definitions::set_published(pool, id, published).await?;
-    audit_trail::record(
-        pool,
-        Some(actor.id),
-        if published {
-            "workflow_definition.publish"
-        } else {
-            "workflow_definition.unpublish"
-        },
-        Entity::new(WORKFLOW, id, &workflow_name(&definition)),
-        json!({}),
-    )
-    .await
 }
 
 pub async fn create_department(

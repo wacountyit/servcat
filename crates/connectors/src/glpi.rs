@@ -31,6 +31,12 @@ impl GlpiConnector {
         }
     }
 
+    /// Uses `client` in place of the usual one.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     fn api_url(&self, path: &str) -> String {
         format!("{}/apirest.php/{}", self.base_url, path)
     }
@@ -243,6 +249,12 @@ impl TicketConnector for GlpiConnector {
         let result = self.search(&session_token, reference).await;
         self.kill_session(&session_token).await;
         result
+    }
+
+    async fn check(&self) -> Result<Option<String>, ConnectorError> {
+        let session_token = self.init_session().await?;
+        self.kill_session(&session_token).await;
+        Ok(None)
     }
 
     fn reports_status(&self) -> bool {

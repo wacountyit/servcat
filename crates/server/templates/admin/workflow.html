@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}{{ workflow.name }} - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>{{ workflow.name }}</h1>
+{% include "admin/_subnav.html" %}
+
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">Not done: {{ err }}.</p>{% endif %}
+{% if let Some(msg) = message %}<p class="alert alert-success" role="status">{{ msg }}</p>{% endif %}
+
+<section class="card" aria-labelledby="version-heading">
+  <h2 id="version-heading" style="margin-top:0">Version {{ workflow.version }}
+    {% if workflow.is_draft() %}<span class="badge badge-needs_reply">Draft</span>
+    {% else if workflow.is_published %}<span class="badge badge-completed">In use</span>
+    {% else %}<span class="badge badge-cancelled">Not in use</span>{% endif %}</h2>
+  <p>{{ workflow.graph.steps.len() }} steps. Tickets go to: {{ destination }}.</p>
+  {% if !problems.is_empty() %}
+  <div class="alert alert-warning"><strong>Before it can be published:</strong>
+    <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% if workflow.target_system.is_none() %}
+  <p class="alert alert-warning">It doesn't say where tickets go, so requests that reach that point will wait on the <a href="/admin/dispatch">Dispatch</a> page.</p>
+  {% endif %}
+  <div class="row-form">
+    {% if workflow.is_draft() %}
+    <a href="/admin/workflows/{{ workflow.id }}/edit" class="button-secondary">Edit draft</a>
+    <form method="post" action="/admin/workflows/{{ workflow.id }}/publish" class="inline-form"><button type="submit" class="primary" {% if !problems.is_empty() %}disabled{% endif %}>Publish</button></form>
+    <form method="post" action="/admin/workflows/{{ workflow.id }}/discard" class="inline-form"><button type="submit" class="danger">Discard draft</button></form>
+    {% else %}
+    <form method="post" action="/admin/workflows/{{ workflow.id }}/edit" class="inline-form"><button type="submit" class="{% if workflow.is_published %}primary{% else %}secondary{% endif %}">{% if has_draft %}Open the draft{% else %}Edit{% endif %}</button></form>
+    {% if workflow.is_published %}
+    <form method="post" action="/admin/workflows/{{ workflow.id }}/unpublish" class="inline-form"><button type="submit" class="secondary">Archive</button></form>
+    {% else %}
+    <form method="post" action="/admin/workflows/{{ workflow.id }}/publish" class="inline-form"><button type="submit" class="secondary">Use this version again</button></form>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  {% if let Some(before) = compared_with %}
+  <h3>Changes since version {{ before }}</h3>
+  {% if changes.is_empty() %}<p class="hint">None.</p>{% endif %}
+  {% for c in changes.steps %}
+  <p style="margin-bottom:4px"><strong>{{ c.step }}</strong> {{ c.kind }}</p>
+  {% if !c.details.is_empty() %}<ul>{% for d in c.details %}<li>{% call detail(d) %}</li>{% endfor %}</ul>{% endif %}
+  {% endfor %}
+  {% if !changes.ticket.is_empty() %}
+  <p style="margin-bottom:4px"><strong>Ticket</strong> changed</p>
+  <ul>{% for d in changes.ticket %}<li>{% call detail(d) %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% endif %}
+</section>
+
+<section class="card" aria-labelledby="services-heading">
+  <h2 id="services-heading" style="margin-top:0">Services using this workflow</h2>
+  {% if services.is_empty() %}<p class="hint">None. Choose it when adding a service on the <a href="/admin/catalog">Catalog</a> page.</p>{% else %}
+  <ul>{% for s in services %}<li><a href="/admin/catalog/{{ s.id }}/edit">{{ s.name }}</a>{% if !s.is_active %} (not published){% endif %}</li>{% endfor %}</ul>
+  <p class="hint">Publishing moves all of them to the new version. Requests already started finish on the version they began with.</p>
+  {% endif %}
+</section>
+
+<section class="card" aria-labelledby="versions-heading">
+  <h2 id="versions-heading" style="margin-top:0">Versions</h2>
+  <table>
+    <thead><tr><th scope="col">Version</th><th scope="col">First published</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+      {% for v in versions %}
+      <tr>
+        <td>{% if v.shown %}<strong aria-current="page">Version {{ v.version.version }}</strong>{% else %}<a href="/admin/workflows/{{ v.version.id }}">Version {{ v.version.version }}</a>{% endif %}</td>
+        <td>{{ v.published }}</td>
+        <td>{% if v.version.is_draft() %}Draft{% else if v.version.is_published %}In use{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card" aria-labelledby="copy-heading">
+  <h2 id="copy-heading" style="margin-top:0">Make a copy</h2>
+  <form method="post" action="/admin/workflows/{{ workflow.id }}/copy" class="row-form">
+    <label>Name of the new workflow <input type="text" name="name" maxlength="200" required></label>
+    <button type="submit" class="secondary">Copy</button>
+  </form>
+</section>
+{% endblock %}
+{% macro detail(d) %}{{ d.what }}: {% if let Some(from) = d.from %}<del>{{ from }}</del>{% endif %} {% if let Some(to) = d.to %}<ins>{{ to }}</ins>{% else %}(removed){% endif %}{% endmacro %}

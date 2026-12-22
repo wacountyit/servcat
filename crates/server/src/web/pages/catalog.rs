@@ -8,7 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::json;
-use servcat_db::repositories::{catalog, checklists, workflow_definitions};
+use servcat_db::repositories::{checklists, workflow_definitions};
 use servcat_model::{
     CatalogItemDetails, ChecklistBypass, ChecklistWithItems, InputType, SelfHelpAttestation,
     ServiceCatalogItem, Step, StepKind, User, WorkflowGraph,
@@ -16,6 +16,7 @@ use servcat_model::{
 use uuid::Uuid;
 
 use crate::{
+    catalog_access,
     error::ApiError,
     orchestrator, self_help,
     state::AppState,
@@ -126,7 +127,7 @@ fn build_groups(items: Vec<ServiceCatalogItem>) -> (Vec<CategoryGroup>, Vec<Stri
 
 async fn show(State(state): State<AppState>, WebUser(user): WebUser) -> Result<Response, WebError> {
     let layout = Layout::load(&state, &user, "catalog").await?;
-    let mut items = catalog::list(&state.pool, false).await?;
+    let mut items = catalog_access::visible(&state.pool, &user).await?;
     let chains = servcat_db::repositories::approval_chains::all_service_steps(&state.pool).await?;
     for item in &mut items {
         apply_chain_label(item, chains.get(&item.id).map(Vec::as_slice));
@@ -279,13 +280,6 @@ fn apply_chain_label(
     }
 }
 
-async fn active_item(state: &AppState, id: Uuid) -> Result<ServiceCatalogItem, WebError> {
-    Ok(catalog::get_by_id(&state.pool, id)
-        .await?
-        .filter(|item| item.is_active)
-        .ok_or_else(|| ApiError::NotFound("service catalog item not found".into()))?)
-}
-
 /// `checked` overrides the requester's saved progress (to redisplay
 /// exactly what they just submitted alongside `error`).
 async fn render_item(
@@ -335,7 +329,7 @@ async fn item_detail(
     WebUser(user): WebUser,
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
-    let item = active_item(&state, id).await?;
+    let item = catalog_access::active_item(&state.pool, &user, id).await?;
     let checklist = checklists::get_for_service(&state.pool, item.id).await?;
     if let Some(gating) = self_help::gating_checklist(&item, checklist.as_ref()) {
         self_help::record_view(&state.pool, &item, gating, user.id).await?;
@@ -390,7 +384,7 @@ async fn start_request(
     match orchestrator::start_instance(&deps, id, &user, Some(&form.attestation())).await {
         Ok(instance) => Ok(Redirect::to(&format!("/requests/{}", instance.id)).into_response()),
         Err(ApiError::Unprocessable { message, .. }) => {
-            let item = active_item(&state, id).await?;
+            let item = catalog_access::active_item(&state.pool, &user, id).await?;
             let checklist = checklists::get_for_service(&state.pool, item.id).await?;
             // Keep what they checked (unless the list itself changed under
             // them, in which case those ids no longer mean anything).
@@ -427,7 +421,7 @@ async fn save_checklist_progress(
     let is_fetch = headers
         .get("x-requested-with")
         .is_some_and(|v| v.as_bytes() == b"fetch");
-    let item = active_item(&state, id).await?;
+    let item = catalog_access::active_item(&state.pool, &user, id).await?;
     let checklist = checklists::get_for_service(&state.pool, item.id).await?;
     let gating = self_help::gating_checklist(&item, checklist.as_ref())
         .ok_or_else(|| ApiError::NotFound("this service has no self-help checklist".into()))?;

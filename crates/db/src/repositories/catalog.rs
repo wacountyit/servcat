@@ -1,4 +1,8 @@
-use servcat_model::{NewServiceCatalogItem, ServiceCatalogItem, UpdateServiceCatalogItem};
+use std::collections::HashMap;
+
+use servcat_model::{
+    ItemAudience, NewServiceCatalogItem, Role, ServiceCatalogItem, UpdateServiceCatalogItem,
+};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -6,7 +10,7 @@ use crate::{DbError, Pool};
 
 const SELECT: &str = "SELECT id, slug, seed_revision, name, description, summary, details_json, \
      approval_label, target_value, target_unit, category, kind, icon, sort_order, \
-     workflow_definition_id, is_active, created_by, created_at, updated_at FROM service_catalog_items";
+     workflow_definition_id, is_active, is_restricted, created_by, created_at, updated_at FROM service_catalog_items";
 
 pub async fn create(
     pool: &Pool,
@@ -162,5 +166,60 @@ pub async fn set_approval_label(pool: &Pool, id: Uuid, label: &str) -> Result<()
         .bind(id)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Who a restricted item is for: people in any of these departments (or one
+/// beneath it), or with any of these roles.
+pub async fn audience(pool: &Pool, id: Uuid) -> Result<ItemAudience, DbError> {
+    Ok(audiences(pool).await?.remove(&id).unwrap_or_default())
+}
+
+pub async fn audiences(pool: &Pool) -> Result<HashMap<Uuid, ItemAudience>, DbError> {
+    let rows: Vec<(Uuid, Option<Uuid>, Option<Role>)> = sqlx::query_as(
+        "SELECT catalog_item_id, department_id, role FROM catalog_item_audience ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut found: HashMap<Uuid, ItemAudience> = HashMap::new();
+    for (item, department, role) in rows {
+        let audience = found.entry(item).or_default();
+        audience.department_ids.extend(department);
+        audience.roles.extend(role);
+    }
+    Ok(found)
+}
+
+/// `None` shows the item to everyone.
+pub async fn set_audience(
+    pool: &Pool,
+    id: Uuid,
+    audience: Option<&ItemAudience>,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE service_catalog_items SET is_restricted = ? WHERE id = ?")
+        .bind(audience.is_some())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM catalog_item_audience WHERE catalog_item_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let audience = audience.cloned().unwrap_or_default();
+    let departments = audience.department_ids.iter().map(|d| (Some(*d), None));
+    let roles = audience.roles.iter().map(|r| (None, Some(*r)));
+    for (department, role) in departments.chain(roles) {
+        sqlx::query(
+            "INSERT INTO catalog_item_audience (catalog_item_id, department_id, role) \
+             VALUES (?, ?, ?)",
+        )
+        .bind(id)
+        .bind(department)
+        .bind(role)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }

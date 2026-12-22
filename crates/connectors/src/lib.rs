@@ -1,7 +1,9 @@
+pub mod egress;
 pub mod field_mapping;
 pub mod freshservice;
 pub mod glpi;
 pub mod jira;
+pub mod target_fields;
 pub mod ticket_body;
 pub mod webhook;
 
@@ -14,10 +16,12 @@ use async_trait::async_trait;
 use serde_json::Value as JsonValue;
 use servcat_model::{TicketState, Timestamp};
 
+pub use egress::Egress;
 pub use field_mapping::{TemplateContext, render as render_field_mapping};
 pub use freshservice::FreshserviceConnector;
 pub use glpi::GlpiConnector;
 pub use jira::JiraConnector;
+pub use target_fields::{TargetField, target_fields, title_field};
 pub use ticket_body::TicketSection;
 pub use webhook::WebhookConnector;
 
@@ -200,6 +204,10 @@ pub trait TicketConnector: Send + Sync {
         &self,
         reference: &str,
     ) -> Result<Option<DispatchResult>, ConnectorError>;
+
+    /// Whether the target can be reached and takes our credentials, without
+    /// leaving anything behind there. What it says about itself, if useful.
+    async fn check(&self) -> Result<Option<String>, ConnectorError>;
 
     /// Whether `fetch_status` can answer.
     fn reports_status(&self) -> bool {

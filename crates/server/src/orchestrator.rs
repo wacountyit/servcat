@@ -5,9 +5,6 @@
 
 use serde_json::{Map, Value as JsonValue};
 use servcat_approvals::ApprovalNotifier;
-use servcat_connectors::{
-    TemplateContext, field_mapping::references_ticket_text, render_field_mapping, ticket_body,
-};
 use servcat_db::{
     Pool,
     repositories::{
@@ -25,8 +22,8 @@ use servcat_workflow_engine::{self as engine, Outcome};
 use uuid::Uuid;
 
 use crate::{
-    approval_chain, child_requests, connector_registry::ConnectorRegistry, error::ApiError,
-    self_help, state::AppState, ticket_text,
+    approval_chain, catalog_access, child_requests, connector_registry::ConnectorRegistry,
+    error::ApiError, self_help, state::AppState, ticket_preview, ticket_text,
 };
 
 /// The handles every orchestration step needs. Bundled so call signatures
@@ -87,6 +84,9 @@ async fn start_instance_inner(
     let item = catalog::get_by_id(deps.pool, catalog_item_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("service catalog item not found".into()))?;
+    if !catalog_access::may_see(deps.pool, requester, &item).await? {
+        return Err(ApiError::NotFound("service catalog item not found".into()));
+    }
     if !item.is_active {
         return Err(ApiError::Conflict(
             "this service is not currently offered".into(),
@@ -630,7 +630,7 @@ async fn queue_ticket(
         step_id,
         &JsonValue::Object(answers.clone()),
         match &prepared {
-            Ok((target, payload)) => Ok((*target, payload)),
+            Ok(ticket) => Ok((ticket.target, ticket.connector_id, &ticket.payload)),
             Err(error) => Err(error),
         },
     )
@@ -715,9 +715,7 @@ async fn end_status(
         EndOutcome::Completed => tickets_repo::get_by_instance_id(deps.pool, instance_id)
             .await?
             .filter(|t| {
-                t.dispatch_status == DispatchStatus::Sent
-                    && t.target_system
-                        .is_some_and(|target| deps.connectors.follows_status(target))
+                t.dispatch_status == DispatchStatus::Sent && deps.connectors.follows_status(t)
             })
             .map_or(InstanceStatus::Completed, |t| {
                 t.progress
@@ -729,19 +727,12 @@ async fn end_status(
     })
 }
 
-/// Tera reports only "failed to render" at the top; the useful part (which
-/// variable, which line) is in the causes.
-fn with_causes(err: &dyn std::error::Error) -> String {
-    let mut out = err.to_string();
-    let mut cause = err.source();
-    while let Some(err) = cause {
-        let text = err.to_string();
-        if !out.contains(&text) {
-            out.push_str(&format!(": {text}"));
-        }
-        cause = err.source();
-    }
-    out
+/// A ticket ready to be queued.
+pub struct PreparedTicket {
+    pub target: TargetSystem,
+    /// As `Ticket::connector_id`.
+    pub connector_id: Option<Uuid>,
+    pub payload: JsonValue,
 }
 
 /// Renders a request's ticket from its saved answers. The inner `Err` is a
@@ -750,8 +741,8 @@ pub async fn prepare_ticket(
     deps: &Deps<'_>,
     definition: &WorkflowDefinition,
     instance_id: Uuid,
-) -> Result<Result<(TargetSystem, JsonValue), String>, ApiError> {
-    let Some(target_system) = definition.target_system else {
+) -> Result<Result<PreparedTicket, String>, ApiError> {
+    let Some(target) = definition.target_system else {
         return Ok(Err(format!(
             "workflow \"{}\" has no target system set",
             definition.name
@@ -763,9 +754,10 @@ pub async fn prepare_ticket(
             definition.name
         )));
     };
-    if deps.connectors.get(target_system).is_none() {
-        return Ok(Err(crate::dispatch::no_connector(target_system)));
-    }
+    let connection = match deps.connectors.for_new(target, definition.connector_id) {
+        Ok(connection) => connection,
+        Err(err) => return Ok(Err(err)),
+    };
 
     let instance = current(deps, instance_id).await?;
     let answers = &answers_map(&instance.answers_json);
@@ -803,41 +795,21 @@ pub async fn prepare_ticket(
             ))
         },
     );
-
-    // Tera fails a template on an undefined variable, and an optional
-    // field left blank (or hidden by its `show_if`) isn't stored at all --
-    // so give every field the workflow asks a blank default, rather than
-    // failing dispatch over `{{ answers.notes }}`.
-    let mut template_answers = answers.clone();
-    for field in engine::labels::graph_fields(&definition.graph) {
-        template_answers
-            .entry(field.field_key)
-            .or_insert_with(|| JsonValue::String(String::new()));
-    }
-
-    let context = TemplateContext::new(
-        &JsonValue::Object(template_answers),
-        &requester.email,
-        &requester.display_name,
-        &instance_id.to_string(),
-        &item.name,
-    )
-    .with_ticket_text(&text.answers_text, &text.self_help_text, &text.body);
-    let mut payload = match render_field_mapping(mapping, &context) {
-        Ok(payload) => payload,
-        Err(err) => return Ok(Err(with_causes(&err))),
-    };
-    // A mapping that already places the labelled text itself (via
-    // `{{ ticket_body }}` etc.) is left exactly as rendered.
-    let body_template = mapping.0.get(ticket_body::body_field(target_system));
-    if !body_template.is_some_and(|t| references_ticket_text(t)) {
-        ticket_body::append_to_payload(
-            target_system,
-            &mut payload,
-            &text.sections,
-            text.structured,
-        );
-    }
-
-    Ok(Ok((target_system, payload)))
+    let rendered = ticket_preview::render(
+        target,
+        mapping,
+        &definition.graph,
+        answers,
+        &ticket_preview::About {
+            requester: &requester,
+            instance_id: &instance_id.to_string(),
+            item_name: &item.name,
+        },
+        &text,
+    );
+    Ok(rendered.map(|payload| PreparedTicket {
+        target,
+        connector_id: connection.id,
+        payload,
+    }))
 }

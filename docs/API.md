@@ -44,9 +44,19 @@ via a session cookie instead, and isn't listed here.
 | PUT | `/api/catalog/{id}/checklist` | admin | replace the checklist (`intro_text`, `active`, `items`, `bypasses`); bumps its version |
 | POST | `/api/catalog/{id}/checklist/progress` | user | save checked item ids for the current version |
 | GET | `/api/catalog/{id}/checklist/report` | admin | views, completions, submissions, bypasses, deflection rate (`?days=`, default 90) |
-| GET/POST | `/api/workflow-definitions` | admin | list or create workflow definitions |
-| POST | `/api/workflow-definitions/{id}/publish` | admin | publish a definition |
-| POST | `/api/workflow-definitions/{id}/unpublish` | admin | unpublish a definition |
+| GET | `/api/catalog/{id}/visibility` | admin | who sees it: `{"department_ids": [], "roles": []}`, or `null` for everyone |
+| PUT | `/api/catalog/{id}/visibility` | admin | change that |
+| GET/POST | `/api/workflow-definitions` | admin | list every version (`?published_only=true`), or start a new workflow as a draft; 409 if the name is taken |
+| GET | `/api/workflow-definitions/{id}` | admin | one version |
+| POST | `/api/workflow-definitions/{id}/draft` | admin | the workflow's draft, copied from this version if there isn't one |
+| PUT | `/api/workflow-definitions/{id}` | admin | save a draft; send back its `revision`, 409 if it has changed since |
+| DELETE | `/api/workflow-definitions/{id}` | admin | discard a draft |
+| POST | `/api/workflow-definitions/{id}/copy` | admin | start a new workflow from this version: `{"name"}` |
+| GET | `/api/workflow-definitions/{id}/diff` | admin | what changed since version `?from={id}` |
+| POST | `/api/workflow-definitions/{id}/publish` | admin | use this version, and move the workflow's services to it; 400 with the reasons if it wouldn't work |
+| POST | `/api/workflow-definitions/{id}/unpublish` | admin | stop offering the workflow; 409 if a service uses it |
+| POST | `/api/workflow-definitions/preview` | admin | the ticket a definition would send, for sample `answers`; saves and sends nothing |
+| POST | `/api/workflow-definitions/test-ticket` | admin | same body, but creates the ticket |
 | GET/POST | `/api/instances` | user | list your instances, or start a new one (`self_help` attestation required for a gated troubleshooting item, else 422) |
 | GET | `/api/instances/{id}` | user | fetch one instance (requester/approver/agent/admin only); `status` is `submitting` while its ticket is queued or being retried, then follows the ticket: `submitted`, `in_progress_it`, `resolved`, `closed` (or `completed` if it can't be followed), or `failed` |
 | POST | `/api/instances/{id}/answers` | user | `{field_key, value}` for a question step or `{values: {...}}` for a group step; 422 with `field_errors` on validation failure |
@@ -72,6 +82,11 @@ via a session cookie instead, and isn't listed here.
 | GET/POST | `/api/approver-groups` | admin | list (with members) or create approver groups |
 | PUT | `/api/approver-groups/{id}/members` | admin | replace a group's members |
 | GET | `/api/staff/requests` | agent, admin | every submitted request, newest first (`?page=`, `?page_size=`; filters `q`, `state` (`open`, `finished`, `needs_reply` or a status), `item`, `department`, `from`, `to`, `stuck` (days)) |
+| GET/POST | `/api/admin/connections` | admin | list connections (never their credentials), or add one: `{"name", "target_system", "url", "account", "token", "app_token", "hook_secret"}` |
+| PUT/DELETE | `/api/admin/connections/{id}` | admin | change one (blank credentials are kept), or delete one nothing refers to |
+| POST | `/api/admin/connections/{id}/check` | admin | try it now |
+| POST | `/api/admin/connections/{id}/enable`, `.../disable` | admin | turn it on or off; 409 while a workflow sends to it |
+| POST | `/api/hooks/connections/{id}` | signature | webhooks for a connection set up in ServCat, signed with its own secret |
 | POST | `/api/hooks/{target}` | signature | webhooks from `jira`, `freshservice` or `webhook`; 404 unless its secret is set |
 | GET | `/api/audit-log` | admin | paginated audit trail, newest first (`?page=`, `?page_size=`; filters `actor` (user id or `system`), `action` (exact, or `approval.*`), `entity_type`, `entity_id`, `from`, `to` as `YYYY-MM-DD`) |
 | GET | `/api/audit-log/check` | admin | check for tampering: `problem_count`, `problems`, and the `latest` entry's `seq` and `hash` |

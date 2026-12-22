@@ -17,6 +17,12 @@
   (`intake_files.rs`), and the starter catalog's content (`catalog_seed.rs`:
   every seeded form answerable, kinds and checklists as specified).
 
+### Workflow editor tests
+
+`scripts/test-ui.sh` runs the workflow builder's and ticket field editor's
+scripts in a headless Chrome or Chromium (`CHROME` sets which). The page is
+`crates/server/tests-ui/editor.html`. CI runs it in the `ui` job.
+
 ### Database-backed integration tests
 
 `crates/server/src/integration_tests/` drives the real router (JSON API and
@@ -37,6 +43,11 @@ routing problem's specific code, delegates, reminders, rejection, nobody
 approving their own request, child requests from a new-hire form),
 multi-role permissions on every admin API route and page, role-change
 guards, and users/roles surviving migrations 0014-0016 up, down, and up.
+
+They also cover workflow versions (`authoring.rs`: running requests keep
+theirs, simultaneous saves, what can't be published), connections
+(`connections.rs`: several per system, encryption, which addresses are
+refused), and who sees a service (`visibility.rs`).
 
 They also cover sign-in limits (`login_limit.rs`): each limit, simultaneous
 guesses, and what lifts a block.
@@ -275,52 +286,19 @@ with yours.
 - [ ] With SMTP on, one request sends "Request received", "With IT" and
       "Resolved" emails with working links.
 
-### Workflow graph builder (`/admin/workflows`)
+### Workflows and connections
 
-Automated: `18` unit-style assertions against the builder's pure
-serialization/hydration/validation logic pass in a headless JS engine
-(exercised while building this feature; not wired into CI). No browser
-was available in that session, so **the DOM-interaction parts below
-(dragging, live re-rendering, focus behavior) still need a real
-browser** -- please actually click through this section once.
-
-- [ ] Add one of each step kind (`+ Question`/`+ Branch`/`+ Approval`/
-      `+ Submit ticket`/`+ End`); each renders as a distinctly colored
-      node, and dragging a node's header moves it and its arrows live.
-- [ ] Wire `next`/`on_true`/`on_false`/`on_approve`/`on_reject` dropdowns
-      between steps and confirm arrows are drawn correctly, with
-      true/false and approve/reject labeled in green/red.
-- [ ] Click the star on a step to mark it the entry step; only one step
-      is ever marked at a time.
-- [ ] Delete a step that something else still points to -- confirm you
-      get a warning naming the referencing step(s) before it's removed.
-- [ ] For a `Question` step, switching "Input type" to `select`/
-      `multi_select` reveals an options editor (add/remove rows); other
-      input types hide it.
-- [ ] For a `Branch` step, build an `equals`/`not_equals`/`in` condition
-      of each value type (text/number/true-false) and confirm "Advanced:
-      edit as JSON" shows the expected shape (`{"op": "equals", ...}` with
-      a real JSON number/boolean, not a quoted string, for non-text
-      types).
-- [ ] For a `WaitForApproval` step, switch between all three approver
-      types (manager, role-in-department, specific person) and confirm
-      the right sub-fields appear; the person picker is populated from
-      real users.
-- [ ] Hand-edit "Advanced: edit as JSON" to add a nested `and`/`or`/`not`
-      branch condition, click "Load JSON into builder", and confirm that
-      branch step shows a "complex condition, not editable here" notice
-      but still lets you rewire its `on_true`/`on_false`; submitting
-      afterward preserves that condition unchanged.
-- [ ] Submit with no entry step set, a dangling reference, or a
-      duplicate step id -- confirm a clear inline error and no page
-      navigation (client-side validation should catch all three without
-      a round trip to the server).
-- [ ] Submit a workflow that fails *server-side* validation (e.g. hand-
-      edit the JSON to an invalid `target_system` after building a graph)
-      and confirm the re-rendered page's builder shows your graph exactly
-      as you left it, not a blank canvas.
-- [ ] A fresh (never-submitted) page load shows a small working two-step
-      starter example, not an empty canvas.
+- [ ] Edit a workflow a service uses, save, and check the listed changes.
+      Publish it: a new request asks the new questions, one started before
+      still asks the old ones.
+- [ ] In the editor, reorder, connect and delete steps with the mouse and
+      with only the keyboard. Deleting a step others lead to asks first.
+- [ ] Add a connection to your real ticketing system: it says "Yes" under
+      "Working?", and "No" with a reason after you change its token to a
+      wrong one.
+- [ ] Send a test ticket from the editor to a sandbox project. Its fields
+      match the preview.
+- [ ] Limit a service to one department, and check with someone outside it.
 
 ### Self-help checklists and structured forms
 

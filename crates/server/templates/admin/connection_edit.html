@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ target_name }} connection - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>{% if id.is_some() %}{{ name }}{% else %}New {{ target_name }} connection{% endif %}</h1>
+{% include "admin/_subnav.html" %}
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">Not saved: {{ err }}.</p>{% endif %}
+
+<div class="card">
+  <form method="post" action="/admin/connections{% if let Some(id) = id %}/{{ id }}{% endif %}" class="stacked-form" autocomplete="off">
+    <input type="hidden" name="target_system" value="{{ target }}">
+    <label>Name <input type="text" name="name" value="{{ name }}" maxlength="100" placeholder="e.g. {{ target_name }} sandbox" required></label>
+    <label>{% if target == "webhook" %}Address to send to{% else %}{{ target_name }} address{% endif %}
+      <input type="url" name="url" value="{{ url }}" placeholder="{% if !url_hint.is_empty() %}Leave blank to keep {{ url_hint }}{% else if target == "jira" %}https://example.atlassian.net{% else if target == "freshservice" %}https://example.freshservice.com{% else %}https://{% endif %}" {% if url_hint.is_empty() %}required{% endif %}></label>
+    {% if target == "jira" %}
+    <label>Account email <input type="email" name="account" value="{{ account }}" required></label>
+    {% endif %}
+    {% if target == "glpi" %}
+    <label>App token <input type="password" name="app_token" autocomplete="new-password" {% if id.is_some() %}placeholder="Leave blank to keep the saved one"{% else %}required{% endif %}></label>
+    {% endif %}
+    <label>{% if target == "jira" %}API token{% else if target == "glpi" %}User token{% else if target == "freshservice" %}API key{% else %}Bearer token (optional){% endif %}
+      <input type="password" name="token" autocomplete="new-password" {% if id.is_some() %}placeholder="Leave blank to keep the saved one"{% else if target != "webhook" %}required{% endif %}></label>
+    {% if target != "glpi" %}
+    <details {% if has_hook_secret %}open{% endif %}>
+      <summary>Faster status updates (optional)</summary>
+      <p class="hint">{% if target == "webhook" %}Lets your receiver report a ticket's status.{% else %}ServCat already checks for changes. With a webhook from {{ target_name }} they show up in seconds.{% endif %}
+        {% if let Some(hook) = hook_url %}Send it to <code>{{ hook }}</code>, with this secret.{% else %}Save first; the address to send it to is then shown here.{% endif %}</p>
+      <label>Webhook secret, at least 16 characters <input type="password" name="hook_secret" autocomplete="new-password" minlength="16" {% if has_hook_secret %}placeholder="Leave blank to keep the saved one"{% endif %}></label>
+      {% if has_hook_secret %}<label class="wf-form-row"><input type="checkbox" name="remove_hook_secret" value="true"> Remove the secret, and stop accepting webhooks</label>{% endif %}
+    </details>
+    {% endif %}
+    <div class="row-form">
+      <button type="submit" class="primary">Save and test</button>
+      <a href="/admin/connections">Cancel</a>
+    </div>
+    <p class="hint">Credentials are stored encrypted and never shown again. If you change the address to another site, enter them again.</p>
+  </form>
+</div>
+{% endblock %}

@@ -22,7 +22,7 @@
       <td>{% if let Some(target) = item.target_display() %}{{ target }}{% endif %}</td>
       <td>{% if let Some(approval) = item.approval_label %}{{ approval }}{% endif %}</td>
       <td>
-        {% if item.is_active %}Active{% else %}<span class="badge">Draft</span>{% endif %}
+        {% if item.is_active %}Active{% else %}<span class="badge">Draft</span>{% endif %}{% if item.is_restricted %} <span class="badge badge-needs_reply">Restricted</span>{% endif %}
       </td>
       <td class="row-form">
         <a href="/admin/catalog/{{ item.id }}/edit" class="button-secondary">Edit</a>
@@ -57,7 +57,7 @@
 
 <h2>Add a catalog item</h2>
 {% if workflow_definitions.is_empty() %}
-<p class="hint">Create a workflow definition first.</p>
+<p class="hint"><a href="/admin/workflows">Publish a workflow</a> first.</p>
 {% else %}
 <div class="card">
   <form method="post" action="/admin/catalog" class="stacked-form">
@@ -91,7 +91,7 @@
       Workflow
       <select name="workflow_definition_id" required>
         {% for def in workflow_definitions %}
-        <option value="{{ def.id }}">{{ def.name }} (v{{ def.version }}){% if !def.is_published %} - draft{% endif %}</option>
+        <option value="{{ def.id }}">{{ def.name }} (v{{ def.version }})</option>
         {% endfor %}
       </select>
     </label>

@@ -86,6 +86,8 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       # Ticketing systems -- each is available once all of its settings are
       # filled in; see .env.example.
+      CONNECTOR_ALLOWED_HOSTS: ${CONNECTOR_ALLOWED_HOSTS:-}
+      CONNECTOR_KEY: ${CONNECTOR_KEY:-}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_BEARER_TOKEN: ${WEBHOOK_BEARER_TOKEN:-}
       WEBHOOK_HOOK_SECRET: ${WEBHOOK_HOOK_SECRET:-}

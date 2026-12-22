@@ -144,7 +144,7 @@ pub async fn can_tell_it(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
     let ticket = tickets::get_by_instance_id(&state.pool, id).await?;
     Ok(ticket
         .filter(|t| t.dispatch_status == DispatchStatus::Sent)
-        .and_then(|t| state.connectors.get(t.target_system?))
+        .and_then(|t| state.connectors.for_ticket(&t).ok())
         .is_some_and(|c| c.accepts_comments()))
 }
 

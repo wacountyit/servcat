@@ -33,7 +33,8 @@ One Rust binary and a MariaDB database. No separate frontend to build or deploy.
 - Tickets arrive with labelled answers, fulfillment tasks, and the approval trail.
 - If the ticketing system is down, tickets wait and are retried without creating duplicates.
 - One searchable list of every request, including the ones that have gone quiet.
-- A visual workflow builder and self-help deflection reports.
+- A visual workflow builder with drafts, versions, ticket previews and test tickets.
+- Services limited to the departments or roles that need them, and self-help deflection reports.
 - A searchable, tamper-evident audit log of changes, approvals and sign-ins, with CSV export.
 - Departments, managers, roles and leavers kept up to date from Microsoft Entra ID.
 - Microsoft Entra ID single sign-on (which you can require), or local accounts.
@@ -55,8 +56,8 @@ The script generates secrets, asks about HTTPS, email and single sign-on, then s
 **Then, before you announce it:**
 1. Sign in as the bootstrap admin and add your departments and users.
 2. Fix anything listed under **Admin > Approval routing**.
-3. Add your ticketing system's credentials to `.env` (see [.env.example](.env.example)) and run
-   `docker compose up -d`.
+3. Connect your ticketing system under **Admin > Connections**, or in `.env`. If it's on your own
+   network, list its host in `CONNECTOR_ALLOWED_HOSTS` first (see [.env.example](.env.example)).
 4. Submit a test request for each service. Starter services
    [need a ticket target set](FEATURES.md#ticket-dispatch) the first time.
 5. Work through the [production checklist](SECURITY.md#production-hardening-checklist).

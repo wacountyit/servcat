@@ -5,6 +5,7 @@ pub mod audit;
 pub mod audit_chain;
 pub mod catalog;
 pub mod checklists;
+pub mod connectors;
 pub mod departments;
 pub mod directory;
 pub mod instances;

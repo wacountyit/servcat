@@ -66,4 +66,24 @@
     </div>
   </form>
 </div>
+
+<section class="card" id="visibility" aria-labelledby="visibility-heading">
+  <h2 id="visibility-heading" style="margin-top:0">Who can see it</h2>
+  <p class="hint">Admins and agents see every service. Someone needs only one of the departments or roles you check; a department includes the ones beneath it.</p>
+  {% if item.is_restricted && !has_audience %}<p class="alert alert-warning">Only admins and agents can see this now: the departments it was for have been deleted.</p>{% endif %}
+  <form method="post" action="/admin/catalog/{{ item.id }}/visibility" class="stacked-form">
+    <label class="wf-form-row"><input type="radio" name="restricted" value="false" {% if !item.is_restricted %}checked{% endif %}> Everyone</label>
+    <label class="wf-form-row"><input type="radio" name="restricted" value="true" {% if item.is_restricted %}checked{% endif %}> Only these:</label>
+    <fieldset>
+      <legend>Departments</legend>
+      {% for c in audience_departments %}<label class="wf-form-row"><input type="checkbox" name="department" value="{{ c.value }}" {% if c.checked %}checked{% endif %}> {{ c.label }}</label>{% endfor %}
+      {% if audience_departments.is_empty() %}<p class="hint">There are no departments yet.</p>{% endif %}
+    </fieldset>
+    <fieldset>
+      <legend>Roles</legend>
+      {% for c in audience_roles %}<label class="wf-form-row"><input type="checkbox" name="role" value="{{ c.value }}" {% if c.checked %}checked{% endif %}> {{ c.label }}</label>{% endfor %}
+    </fieldset>
+    <div><button type="submit" class="primary">Save who can see it</button></div>
+  </form>
+</section>
 {% endblock %}

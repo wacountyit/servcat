@@ -111,6 +111,11 @@ pub struct ConnectorsConfig {
     pub webhook_hook_secret: Option<String>,
     pub jira_hook_secret: Option<String>,
     pub freshservice_hook_secret: Option<String>,
+    /// Hosts that connections set up in the admin pages may use; any public
+    /// one if empty.
+    pub allowed_hosts: Vec<String>,
+    /// Encrypts those connections' settings.
+    pub key: String,
 }
 
 /// Anyone who learns one of these can post to its webhook.
@@ -158,6 +163,11 @@ impl AppConfig {
         let audit_log_key = env_var("AUDIT_LOG_KEY").unwrap_or_else(|| jwt_signing_secret.clone());
         if audit_log_key.len() < 32 {
             anyhow::bail!("AUDIT_LOG_KEY must be at least 32 characters");
+        }
+
+        let connector_key = env_var("CONNECTOR_KEY").unwrap_or_else(|| jwt_signing_secret.clone());
+        if connector_key.len() < 32 {
+            anyhow::bail!("CONNECTOR_KEY must be at least 32 characters");
         }
 
         let access_token_ttl = Duration::from_secs(
@@ -314,6 +324,10 @@ impl AppConfig {
                 webhook_hook_secret: hook_secret("WEBHOOK_HOOK_SECRET")?,
                 jira_hook_secret: hook_secret("JIRA_HOOK_SECRET")?,
                 freshservice_hook_secret: hook_secret("FRESHSERVICE_HOOK_SECRET")?,
+                allowed_hosts: env_var("CONNECTOR_ALLOWED_HOSTS")
+                    .map(|hosts| hosts.split(',').map(str::to_string).collect())
+                    .unwrap_or_default(),
+                key: connector_key,
             },
         })
     }

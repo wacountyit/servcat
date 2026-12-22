@@ -127,9 +127,9 @@ async fn attempt(state: &AppState, id: Uuid) -> Result<(), ApiError> {
                 &ticket,
                 &sent.external_ticket_id,
                 sent.external_ticket_url.as_deref(),
-                ticket
-                    .target_system
-                    .is_some_and(|t| state.connectors.can_check_status(t))
+                state
+                    .connectors
+                    .can_check_status(&ticket)
                     .then_some(status_sync::FIRST_CHECK_SECONDS),
             )
             .await?;
@@ -214,21 +214,21 @@ struct Failure {
 }
 
 async fn send(state: &AppState, ticket: &Ticket) -> Result<DispatchResult, Failure> {
-    let (Some(target), Some(payload)) = (ticket.target_system, &ticket.rendered_payload_json)
-    else {
+    let (Some(_), Some(payload)) = (ticket.target_system, &ticket.rendered_payload_json) else {
         return Err(Failure {
             message: "the ticket has no content to send".into(),
             retryable: false,
             maybe_delivered: false,
         });
     };
-    let Some(connector) = state.connectors.get(target) else {
-        return Err(Failure {
-            message: no_connector(target),
+    let connector = state
+        .connectors
+        .for_ticket(ticket)
+        .map_err(|message| Failure {
+            message,
             retryable: false,
             maybe_delivered: ticket.maybe_delivered,
-        });
-    };
+        })?;
     let reference = ticket.reference();
 
     if ticket.maybe_delivered {
@@ -255,10 +255,6 @@ async fn send(state: &AppState, ticket: &Ticket) -> Result<DispatchResult, Failu
             retryable: err.is_retryable(),
             maybe_delivered: err.maybe_delivered(),
         })
-}
-
-pub fn no_connector(target: servcat_model::TargetSystem) -> String {
-    format!("{target} isn't set up on this server (its connection settings are missing)")
 }
 
 /// 30 seconds, doubling up to 15 minutes.
@@ -335,13 +331,23 @@ pub async fn resend(
     skip_check: bool,
 ) -> Result<(), ApiError> {
     let deps = Deps::from_state(state);
-    let (target, payload) =
-        orchestrator::prepare_ticket(&deps, definition, ticket.workflow_instance_id)
-            .await?
-            .map_err(ApiError::BadRequest)?;
-    let maybe_delivered =
-        ticket.maybe_delivered && !skip_check && ticket.target_system == Some(target);
-    if !tickets::requeue(&state.pool, ticket, target, &payload, maybe_delivered).await? {
+    let prepared = orchestrator::prepare_ticket(&deps, definition, ticket.workflow_instance_id)
+        .await?
+        .map_err(ApiError::BadRequest)?;
+    let maybe_delivered = ticket.maybe_delivered
+        && !skip_check
+        && ticket.target_system == Some(prepared.target)
+        && ticket.connector_id == prepared.connector_id;
+    let requeued = tickets::requeue(
+        &state.pool,
+        ticket,
+        prepared.target,
+        prepared.connector_id,
+        &prepared.payload,
+        maybe_delivered,
+    )
+    .await?;
+    if !requeued {
         return Err(ApiError::Conflict(
             "this ticket is no longer failed; someone else may have re-sent it".into(),
         ));
@@ -353,7 +359,7 @@ pub async fn resend(
         Entity::new("ticket", ticket.id, &describe_request(state, ticket).await?),
         serde_json::json!({
             "request_id": ticket.workflow_instance_id,
-            "target_system": target,
+            "target_system": prepared.target,
             "previous_error": ticket.last_error,
             "skipped_duplicate_check": skip_check && ticket.maybe_delivered,
         }),

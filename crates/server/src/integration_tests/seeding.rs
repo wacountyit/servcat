@@ -108,11 +108,21 @@ async fn legacy_item(
             },
             field_mapping,
             target_system,
+            connector_id: None,
         },
         admin.id,
     )
     .await
     .unwrap();
+    // As the 0025 migration does for what earlier versions seeded.
+    if workflow_name.ends_with("(starter catalog)") {
+        workflow_definitions::mark_seeded(app.pool(), definition.id)
+            .await
+            .unwrap();
+    }
+    workflow_definitions::publish(app.pool(), definition.id, None)
+        .await
+        .unwrap();
     catalog::create(
         app.pool(),
         &NewServiceCatalogItem {

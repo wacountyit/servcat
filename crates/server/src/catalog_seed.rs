@@ -260,6 +260,7 @@ async fn create_workflow(
         graph: build_graph(&item.questions),
         field_mapping: replacing.and_then(|d| d.field_mapping.clone()),
         target_system: replacing.and_then(|d| d.target_system),
+        connector_id: replacing.and_then(|d| d.connector_id),
     };
     let workflow = match replacing {
         Some(_) => workflow_definitions::create_next_version(pool, &new, created_by).await?,
@@ -268,7 +269,8 @@ async fn create_workflow(
     // Published, not left as a draft: these are meant to be usable the
     // moment they're seeded, same as the catalog item itself (unless
     // the item is one of the optional, seeded-as-draft packs below).
-    workflow_definitions::set_published(pool, workflow.id, true).await?;
+    workflow_definitions::mark_seeded(pool, workflow.id).await?;
+    workflow_definitions::publish(pool, workflow.id, None).await?;
     Ok(workflow)
 }
 
@@ -288,14 +290,13 @@ fn question_keys(graph: &WorkflowGraph) -> Vec<String> {
 
 /// Whether `current`'s workflow is still one the seed itself created for
 /// `item` -- by name, and by asking either the current questions or the
-/// earlier revision's (`SeedItem::previous_field_keys`). Workflow
-/// definitions can't be edited in place, so this reliably means the admin
-/// hasn't pointed the item at a workflow of their own.
+/// earlier revision's (`SeedItem::previous_field_keys`). A version an admin
+/// has edited isn't marked `seeded`, so theirs is never replaced.
 fn is_original_seeded_workflow(
     definition: &servcat_model::WorkflowDefinition,
     item: &SeedItem,
 ) -> bool {
-    if definition.name != seeded_workflow_name(item) {
+    if !definition.seeded || definition.name != seeded_workflow_name(item) {
         return false;
     }
     let keys = question_keys(&definition.graph);

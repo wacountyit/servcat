@@ -22,6 +22,7 @@ use crate::state::AppState;
 
 const STYLE_CSS: &str = include_str!("../../static/style.css");
 const WORKFLOW_BUILDER_JS: &str = include_str!("../../static/workflow_builder.js");
+const MAPPING_EDITOR_JS: &str = include_str!("../../static/mapping_editor.js");
 const CATALOG_SEARCH_JS: &str = include_str!("../../static/catalog_search.js");
 const SELF_HELP_JS: &str = include_str!("../../static/self_help.js");
 const INTAKE_FORM_JS: &str = include_str!("../../static/intake_form.js");
@@ -46,6 +47,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route(
             "/static/catalog_search.js",
             get(|| javascript(CATALOG_SEARCH_JS)),
+        )
+        .route(
+            "/static/mapping_editor.js",
+            get(|| javascript(MAPPING_EDITOR_JS)),
         )
         .route("/static/self_help.js", get(|| javascript(SELF_HELP_JS)))
         .route("/static/intake_form.js", get(|| javascript(INTAKE_FORM_JS)))

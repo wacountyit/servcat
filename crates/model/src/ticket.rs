@@ -81,6 +81,8 @@ pub struct Ticket {
     /// This and the payload are `None` when the ticket couldn't be prepared
     /// (see `last_error`).
     pub target_system: Option<TargetSystem>,
+    /// The connection it goes through; `None` for the environment's.
+    pub connector_id: Option<Id>,
     pub rendered_payload_json: Option<JsonValue>,
     pub external_ticket_id: Option<String>,
     pub external_ticket_url: Option<String>,

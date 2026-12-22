@@ -286,7 +286,7 @@ async fn a_request_can_only_be_queued_once() {
         id,
         "submit",
         &json!({}),
-        Ok((TargetSystem::Webhook, &json!({}))),
+        Ok((TargetSystem::Webhook, None, &json!({}))),
     )
     .await
     .unwrap();

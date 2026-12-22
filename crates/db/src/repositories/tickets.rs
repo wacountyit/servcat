@@ -12,13 +12,13 @@ use uuid::Uuid;
 use super::request_events::{self, NewEvent};
 use crate::{DbError, Pool};
 
-const SELECT: &str = "SELECT id, workflow_instance_id, target_system, rendered_payload_json, \
+const SELECT: &str = "SELECT id, workflow_instance_id, target_system, connector_id, rendered_payload_json, \
      external_ticket_id, external_ticket_url, dispatch_status, attempts, next_attempt_at, \
      maybe_delivered, last_error, progress, external_status, external_updated_at, \
      next_status_check_at, status_failures, status_error, created_at, updated_at FROM tickets";
 
 /// A ticket's content, or why it couldn't be prepared.
-pub type Prepared<'a> = Result<(TargetSystem, &'a JsonValue), &'a str>;
+pub type Prepared<'a> = Result<(TargetSystem, Option<Uuid>, &'a JsonValue), &'a str>;
 
 /// Writes a request's ticket and moves the request on, in one transaction:
 /// to `submitting` with the ticket due now, or, if it couldn't be prepared,
@@ -54,14 +54,15 @@ pub async fn queue(
     }
 
     let insert = match prepared {
-        Ok((target_system, payload)) => sqlx::query(
-            "INSERT INTO tickets (id, workflow_instance_id, target_system, \
+        Ok((target_system, connector_id, payload)) => sqlx::query(
+            "INSERT INTO tickets (id, workflow_instance_id, target_system, connector_id, \
                 rendered_payload_json, next_attempt_at) \
-             VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
         )
         .bind(id)
         .bind(workflow_instance_id)
         .bind(target_system)
+        .bind(connector_id)
         .bind(payload),
         Err(error) => sqlx::query(
             "INSERT INTO tickets (id, workflow_instance_id, dispatch_status, last_error) \
@@ -234,17 +235,19 @@ pub async fn requeue(
     pool: &Pool,
     ticket: &Ticket,
     target_system: TargetSystem,
+    connector_id: Option<Uuid>,
     payload: &JsonValue,
     maybe_delivered: bool,
 ) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
     let result = sqlx::query(
         "UPDATE tickets SET dispatch_status = 'pending', target_system = ?, \
-            rendered_payload_json = ?, maybe_delivered = ?, attempts = 0, \
+            connector_id = ?, rendered_payload_json = ?, maybe_delivered = ?, attempts = 0, \
             next_attempt_at = CURRENT_TIMESTAMP, last_error = NULL, failure_notified_at = NULL \
          WHERE id = ? AND dispatch_status = 'failed'",
     )
     .bind(target_system)
+    .bind(connector_id)
     .bind(payload)
     .bind(maybe_delivered)
     .bind(ticket.id)
@@ -372,14 +375,16 @@ pub async fn finish_status_check(
 pub async fn request_status_check(
     pool: &Pool,
     target_system: TargetSystem,
+    connector_id: Option<Uuid>,
     external_ticket_id: &str,
 ) -> Result<u64, DbError> {
     let result = sqlx::query(
         "UPDATE tickets SET next_status_check_at = CURRENT_TIMESTAMP \
-         WHERE external_ticket_id = ? AND target_system = ? AND dispatch_status = 'sent'",
+         WHERE external_ticket_id = ? AND target_system = ? AND connector_id <=> ? AND dispatch_status = 'sent'",
     )
     .bind(external_ticket_id)
     .bind(target_system)
+    .bind(connector_id)
     .execute(pool)
     .await?;
     Ok(result.rows_affected())
@@ -388,14 +393,16 @@ pub async fn request_status_check(
 pub async fn get_sent_by_external_id(
     pool: &Pool,
     target_system: TargetSystem,
+    connector_id: Option<Uuid>,
     external_ticket_id: &str,
 ) -> Result<Option<Ticket>, DbError> {
     let ticket = sqlx::query_as::<_, Ticket>(&format!(
-        "{SELECT} WHERE external_ticket_id = ? AND target_system = ? AND dispatch_status = 'sent' \
+        "{SELECT} WHERE external_ticket_id = ? AND target_system = ? AND connector_id <=> ? AND dispatch_status = 'sent' \
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(external_ticket_id)
     .bind(target_system)
+    .bind(connector_id)
     .fetch_optional(pool)
     .await?;
     Ok(ticket)

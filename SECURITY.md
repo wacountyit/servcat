@@ -72,6 +72,11 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 - Comments on a request are visible to the same people, and are copied to
   its ticket, where your ticketing system decides who sees them. Set
   `SEND_COMMENTS_TO_TICKETS=false` to keep them in ServCat.
+- Credentials of connections set up in ServCat are encrypted in the database
+  (AES-256-GCM) with a key made from `CONNECTOR_KEY`, or `JWT_SIGNING_SECRET`
+  if that isn't set. A database backup alone doesn't reveal them. **If you
+  replace `JWT_SIGNING_SECRET`, set `CONNECTOR_KEY` to its old value**, or
+  they must be entered again.
 - `audit_log` is append-only at the application layer (nothing updates or
   deletes rows in it), readable at `/admin/audit-log` (admin-only). It
   covers admin changes, approval decisions, sign-ins and ticket outcomes
@@ -98,10 +103,12 @@ architecture behind these decisions, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - CORS defaults to allowing no cross-origin browser access at all unless
   `CORS_ALLOWED_ORIGINS` is explicitly set; there is no wildcard fallback.
-- The generic `WebhookConnector` posts to an admin-configured URL with no
-  egress allowlist. If workflow authoring is ever opened up to
-  less-trusted admins, that connector can be pointed at internal-only
-  services (SSRF); put an allowlist in front of it first.
+- Connections set up at `/admin/connections` can only reach public addresses
+  over https, so an admin account can't be used to probe your network
+  (SSRF). The address is checked each time it's connected to, and redirects
+  aren't followed. `CONNECTOR_ALLOWED_HOSTS` replaces that rule with a list:
+  only those hosts, but private addresses and http are then fine. Connections
+  in `.env` aren't restricted.
 - Uploaded org/department seals are validated against a fixed content-type
   allowlist (PNG, JPEG, SVG, WebP) and a 5MB size cap
   (`crates/server/src/uploads.rs`), and are served back by a small

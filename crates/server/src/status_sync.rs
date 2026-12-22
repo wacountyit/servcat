@@ -10,6 +10,7 @@ use chrono::Utc;
 use servcat_db::repositories::tickets;
 use servcat_model::{TargetSystem, Ticket, TicketProgress};
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use crate::{error::ApiError, state::AppState};
 
@@ -33,20 +34,21 @@ pub fn spawn(state: AppState, interval: Duration) -> tokio::task::JoinHandle<()>
     })
 }
 
-/// Checks every ticket that's due, one at a time per ticketing system.
+/// Checks every ticket that's due, one at a time per connection.
 pub async fn run_once(state: &AppState) -> Result<(), ApiError> {
-    let mut by_target: HashMap<TargetSystem, Vec<Ticket>> = HashMap::new();
+    let mut by_target: HashMap<(TargetSystem, Option<Uuid>), Vec<Ticket>> = HashMap::new();
     for ticket in tickets::list_due_status_checks(&state.pool, BATCH).await? {
         if let Some(target) = ticket.target_system {
-            by_target.entry(target).or_default().push(ticket);
+            let connection = (target, ticket.connector_id);
+            by_target.entry(connection).or_default().push(ticket);
         }
     }
     let mut targets = JoinSet::new();
-    for (target, due) in by_target {
+    for due in by_target.into_values() {
         let state = state.clone();
         targets.spawn(async move {
             for ticket in due {
-                match check(&state, target, &ticket).await {
+                match check(&state, &ticket).await {
                     Ok(true) => {}
                     // Down, most likely; the rest stay due for the next pass.
                     Ok(false) => break,
@@ -67,15 +69,14 @@ pub async fn run_once(state: &AppState) -> Result<(), ApiError> {
 }
 
 /// `false` if the ticketing system didn't answer.
-async fn check(state: &AppState, target: TargetSystem, ticket: &Ticket) -> Result<bool, ApiError> {
-    let (Some(connector), Some(external_id)) =
-        (state.connectors.get(target), &ticket.external_ticket_id)
-    else {
+async fn check(state: &AppState, ticket: &Ticket) -> Result<bool, ApiError> {
+    let connector = state.connectors.for_ticket(ticket);
+    let (Ok(connector), Some(external_id)) = (&connector, &ticket.external_ticket_id) else {
         // Its connection settings were removed; look again tomorrow.
         if let Some(lease) =
             tickets::claim_status_check(&state.pool, ticket.id, LEASE_SECONDS).await?
         {
-            let error = crate::dispatch::no_connector(target);
+            let error = connector.err().unwrap_or_default();
             tickets::finish_status_check(&state.pool, ticket.id, lease, Some(DAY), Some(&error))
                 .await?;
         }

@@ -16,6 +16,8 @@
 mod approval_chains;
 mod audit;
 mod audit_tamper;
+mod authoring;
+mod connections;
 mod directory;
 mod dispatch;
 mod harness;
@@ -28,4 +30,5 @@ mod self_help_gate;
 mod sso_only;
 mod structured_forms;
 mod ticket_payloads;
+mod visibility;
 mod web_flows;

@@ -22,7 +22,7 @@ use servcat_model::{AuditFilter, AuditLogEntry, Timestamp, User};
 use uuid::Uuid;
 
 use crate::{
-    admin_ops, audit_check,
+    audit_check,
     audit_trail::{self, AuditQuery, Entity},
     error::ApiError,
     state::AppState,
@@ -31,6 +31,7 @@ use crate::{
         render::{WebError, html},
         session::WebUser,
     },
+    workflow_ops,
 };
 
 use super::require_admin;
@@ -191,7 +192,7 @@ async fn names(pool: &Pool, people: &[User]) -> Result<HashMap<String, String>, 
     for definition in workflow_definitions::list(pool, false).await? {
         names.insert(
             definition.id.to_string(),
-            admin_ops::workflow_name(&definition),
+            workflow_ops::versioned_name(&definition),
         );
     }
     Ok(names)

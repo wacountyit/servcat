@@ -20,7 +20,7 @@
       Send to
       <select name="target_system" required>
         {% for t in targets %}
-        <option value="{{ t.value }}" {% if t.selected %}selected{% endif %}>{{ t.value }}{% if !t.configured %} (not set up){% endif %}</option>
+        <option value="{{ t.value }}" {% if t.selected %}selected{% endif %}>{{ t.label }}</option>
         {% endfor %}
       </select>
     </label>

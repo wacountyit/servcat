@@ -13,10 +13,8 @@ use crate::{ConnectorError, DispatchResult, TicketConnector, http_client, read_j
 /// delivery is at-least-once: a retry repeats the same `Idempotency-Key`
 /// header, which the receiver can use to ignore a request it already handled.
 ///
-/// `base_url` is admin-configured, not end-user input, but it still points
-/// this server at an arbitrary destination -- if workflow authoring is ever
-/// opened up to less-trusted admins, put an egress allowlist in front of
-/// this connector to avoid SSRF against internal-only services.
+/// The one from the server's environment may point anywhere. Ones set up in
+/// the admin pages go through `Egress`.
 pub struct WebhookConnector {
     client: reqwest::Client,
     url: String,
@@ -30,6 +28,12 @@ impl WebhookConnector {
             url,
             bearer_token,
         }
+    }
+
+    /// Uses `client` in place of the usual one.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
     }
 }
 
@@ -79,5 +83,15 @@ impl TicketConnector for WebhookConnector {
         _reference: &str,
     ) -> Result<Option<DispatchResult>, ConnectorError> {
         Ok(None)
+    }
+
+    /// Any answer will do: only a real ticket would show more.
+    async fn check(&self) -> Result<Option<String>, ConnectorError> {
+        let request = self.client.request(reqwest::Method::OPTIONS, &self.url);
+        let status = request.send().await?.status();
+        Ok(Some(format!(
+            "something answered (HTTP {}); send a test ticket to be sure",
+            status.as_u16()
+        )))
     }
 }

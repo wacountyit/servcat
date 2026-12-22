@@ -41,21 +41,14 @@ Pages, by role:
 - **Agent and admin**: `/staff/requests`, every request, with filters.
 - **Admin** (`/admin/users`, `/admin/departments`, `/admin/directory`,
   `/admin/routing`, `/admin/catalog`,
-  `/admin/workflows`, `/admin/dispatch`, `/admin/settings`,
+  `/admin/workflows`, `/admin/connections`, `/admin/dispatch`, `/admin/settings`,
   `/admin/audit-log`): user/
   department/catalog management, org branding/signup toggle, workflow
   definitions, and the audit log.
   `/admin/catalog/{id}/checklist` sets an item's kind, edits its self-help
   checklist and bypass options, and shows its deflection report.
-  `/admin/workflows`'s "Create a workflow definition" section is a
-  drag-and-drop graph builder (`crates/server/static/workflow_builder.js`,
-  vanilla JS, no build step, matching the rest of this project) --
-  add/wire/drag `Question`/`Branch`/`WaitForApproval`/`SubmitTicket`/`End`
-  step nodes and it stays in sync with the same `graph_json` the form
-  posts. Nested AND/OR/NOT branch conditions aren't editable visually
-  (round-trip preserved, just not buildable from scratch in the UI) --
-  use "Advanced: edit as JSON" under the builder for those. Field mapping
-  has no visual editor at all, only that same JSON textarea.
+  `/admin/workflows` and `/admin/connections` are described under
+  "Workflows" and "Connections" below.
 
 ## Structured intake forms
 
@@ -160,6 +153,55 @@ nothing away and says so in the audit log.
 
 Everything it changes is in the audit log.
 
+## Workflows
+
+A workflow is what a service asks, who approves it, and the ticket it sends.
+
+- **Drafts and versions.** Editing makes a draft; publishing it moves every
+  service using the workflow to the new version. Requests already started
+  finish on the version they began with. Published versions never change, and
+  any of them can be put back into use.
+- **What changed** since the version in use is listed in words on the draft's
+  page. Two people editing the same draft can't overwrite each other.
+- **Before publishing**, ServCat checks that every step leads somewhere, that
+  conditions only look at questions the workflow asks, and that the ticket's
+  fields can be filled in.
+- **The builder** covers questions, branches with nested conditions,
+  approvals, tickets and ends. The fields of a field group are still edited
+  as JSON.
+- **Ticket fields** start with the ones the chosen system usually wants.
+  Click a value (an answer, the requester's email) to insert it. The preview
+  shows the ticket for made-up answers, which you can change, and "Send a
+  test ticket" creates a real one, titled "[ServCat test]".
+
+Starter-catalog workflows you edit become yours: "Load starter catalog"
+no longer updates them.
+
+## Connections
+
+The ticketing systems tickets go to. Set them in `.env`, or at
+`/admin/connections`, where there can be several of each kind, for example a
+sandbox project to test against.
+
+- The one in `.env` is the default for its kind; without it, the oldest one
+  that's turned on. A workflow can choose a certain one instead.
+- "Test" signs in without creating anything. ServCat also does this every 15
+  minutes, except for webhooks, where it only sees whether something answers.
+- A ticket stays with the connection it was sent through. Turning a
+  connection off stops new tickets; existing ones are still followed.
+- Credentials are encrypted and never shown again. See
+  [SECURITY.md](SECURITY.md) for the key, and for which addresses
+  connections may reach.
+
+## Who sees a service
+
+A service can be limited to some departments (including the ones beneath
+them) or roles, on its edit page under `/admin/catalog`. To everyone else it
+doesn't exist: not in the catalog, not by link, not through the API. Admins
+and agents see every service. If all the departments it was for are deleted,
+only they do. Requests that a form opens by itself, like a new employee's
+phone, aren't limited by this.
+
 ## Ticket dispatch
 
 Once a request is answered and approved, its ticket is queued and a
@@ -183,8 +225,9 @@ requester sees "Submitting to IT", then the ticket link.
 
 Starter-catalog workflows come without a target system, because ServCat
 can't know your Jira project or GLPI entity. Until one is set, the first
-request for each will appear on the Dispatch page as failed; set the target
-and mapping there and tick "Also save these changes to the workflow".
+request for each will appear on the Dispatch page as failed. Set where
+tickets go by editing the workflow, or on that page, ticking "Also save
+these changes to the workflow".
 
 ## After it's submitted
 
@@ -409,8 +452,7 @@ payloads, the audit log, or anything else on-disk.
 - **Comments go one way**: from ServCat to the ticket, not back.
 - **Requests from before status syncing** stay "Completed"; only tickets
   created since are followed.
-- **Workflows can't be edited**, only created and published; a ticket's
-  target and field mapping can be corrected from the Dispatch page.
+- **Field groups** are edited as JSON in the workflow builder.
 - **Roles from Entra ID change only at sign-in.** Someone removed from a
   group keeps the role until they next sign in, up to 14 days or longer if
   they use ServCat regularly. To end it now, remove the role on the Users

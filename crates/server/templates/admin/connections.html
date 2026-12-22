@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Connections - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>Connections</h1>
+{% include "admin/_subnav.html" %}
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">Not done: {{ err }}.</p>{% endif %}
+{% if let Some(msg) = message %}<p class="alert alert-success" role="status">{{ msg }}</p>{% endif %}
+<p>The ticketing systems ServCat can send to. Each workflow chooses one, or uses the default for its kind.</p>
+
+<div class="audit-scroll">
+<table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Working?</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+  <tbody>
+    {% if rows.is_empty() %}<tr><td colspan="4" class="hint">None yet. Add one below.</td></tr>{% endif %}
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.view.name }}<div class="hint">{{ r.target }}{% if r.is_default %}, default{% endif %}{% if !r.view.enabled %}, turned off{% endif %}</div></td>
+      <td>{{ r.view.url }}</td>
+      <td>{% if let Some(problem) = r.view.problem %}<span class="badge badge-failed">No</span><div class="hint">{{ problem }}</div>
+        {% else if r.checked.is_empty() %}<span class="hint">Not tried yet</span>
+        {% else %}<span class="badge {% if r.ok %}badge-completed{% else %}badge-failed{% endif %}">{% if r.ok %}Yes{% else %}No{% endif %}</span> <span class="hint">{{ r.checked }}</span>{% if let Some(d) = r.detail %}<div class="hint">{{ d }}</div>{% endif %}{% endif %}</td>
+      <td><div class="row-form">
+        {% if let Some(id) = r.view.id %}
+        <form method="post" action="/admin/connections/{{ id }}/check" class="inline-form"><button type="submit" class="secondary" aria-label="Test {{ r.view.name }}">Test</button></form>
+        <a href="/admin/connections/{{ id }}" class="button-secondary" aria-label="Edit {{ r.view.name }}">Edit</a>
+        {% if r.view.enabled %}
+        <form method="post" action="/admin/connections/{{ id }}/disable" class="inline-form"><button type="submit" class="link-button" aria-label="Turn off {{ r.view.name }}">Turn off</button></form>
+        {% else %}
+        <form method="post" action="/admin/connections/{{ id }}/enable" class="inline-form"><button type="submit" class="link-button" aria-label="Turn on {{ r.view.name }}">Turn on</button></form>
+        <form method="post" action="/admin/connections/{{ id }}/delete" class="inline-form"><button type="submit" class="link-button" aria-label="Delete {{ r.view.name }}">Delete</button></form>
+        {% endif %}
+        {% else %}
+        <form method="post" action="/admin/connections/check/{{ r.view.target_system.as_str() }}" class="inline-form"><button type="submit" class="secondary" aria-label="Test {{ r.view.name }}">Test</button></form>
+        {% endif %}
+      </div></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="hint">ServCat tries each one every 15 minutes, except webhooks. Connections from <code>.env</code> are changed there, and are the default for their kind.</p>
+
+<h2>Add a connection</h2>
+<div class="row-form">
+  {% for t in targets %}<a href="/admin/connections/new/{{ t.0 }}" class="button-secondary">{{ t.1 }}</a>{% endfor %}
+</div>
+{% endblock %}

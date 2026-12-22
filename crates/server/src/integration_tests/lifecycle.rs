@@ -43,7 +43,7 @@ async fn request(app: &TestApp, item: &ServiceCatalogItem, token: &str) -> Uuid 
     id_of(&instance)
 }
 
-async fn ticket(app: &TestApp, id: Uuid) -> Ticket {
+pub async fn ticket(app: &TestApp, id: Uuid) -> Ticket {
     tickets::get_by_instance_id(app.pool(), id)
         .await
         .unwrap()
@@ -55,7 +55,7 @@ async fn sql(app: &TestApp, query: &str) {
 }
 
 /// Checks every ticket being followed, as if each had come due.
-async fn sync(app: &TestApp) {
+pub async fn sync(app: &TestApp) {
     sql(
         app,
         "UPDATE tickets SET next_status_check_at = CURRENT_TIMESTAMP WHERE next_status_check_at IS NOT NULL",
@@ -76,11 +76,11 @@ async fn mail(app: &TestApp, email: &str) -> Vec<String> {
     mine.into_iter().map(|n| n[prefix.len()..].into()).collect()
 }
 
-async fn get(app: &TestApp, uri: &str, token: &str) -> Page {
+pub async fn get(app: &TestApp, uri: &str, token: &str) -> Page {
     web(app, Method::GET, uri, token, None, vec![]).await
 }
 
-async fn post(app: &TestApp, uri: &str, token: &str, fields: &[(&str, &str)]) -> Page {
+pub async fn post(app: &TestApp, uri: &str, token: &str, fields: &[(&str, &str)]) -> Page {
     let fields: Vec<_> = fields.iter().map(|(k, v)| (*k, v.to_string())).collect();
     let content_type = Some("application/x-www-form-urlencoded");
     web(app, Method::POST, uri, token, content_type, form(&fields)).await
@@ -272,7 +272,7 @@ async fn a_status_that_cannot_be_read_changes_nothing_and_is_retried() {
     app.teardown().await;
 }
 
-async fn hook(
+pub async fn hook(
     app: &TestApp,
     target: &str,
     header: Option<(&str, String)>,
@@ -288,7 +288,7 @@ async fn hook(
     app.send(request).await.0
 }
 
-fn signed(secret: &str, body: &str) -> Option<(&'static str, String)> {
+pub fn signed(secret: &str, body: &str) -> Option<(&'static str, String)> {
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(body.as_bytes());
     let signature = hex::encode(mac.finalize().into_bytes());
@@ -393,7 +393,7 @@ async fn a_webhook_during_a_check_causes_another() {
     let claim = |id| tickets::claim_status_check(app.pool(), id, 120);
     let lease = claim(t.id).await.unwrap().unwrap();
     assert!(claim(t.id).await.unwrap().is_none(), "already taken");
-    tickets::request_status_check(app.pool(), TargetSystem::Jira, "IT-1")
+    tickets::request_status_check(app.pool(), TargetSystem::Jira, None, "IT-1")
         .await
         .unwrap();
     tickets::finish_status_check(app.pool(), t.id, lease, Some(3600), None)
@@ -585,7 +585,7 @@ async fn withdrawing_after_it_reaches_it_tells_them_on_the_ticket() {
 
     // IT closing the ticket afterwards doesn't un-withdraw it.
     jira(&app, "done", "Done");
-    tickets::request_status_check(app.pool(), TargetSystem::Jira, "IT-1")
+    tickets::request_status_check(app.pool(), TargetSystem::Jira, None, "IT-1")
         .await
         .unwrap();
     crate::status_sync::run_once(&app.state).await.unwrap();

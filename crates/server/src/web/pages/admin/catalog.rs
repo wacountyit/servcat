@@ -1,20 +1,21 @@
 use askama::Template;
 use axum::{
     Form, Router,
+    body::Bytes,
     extract::{Path, State},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use serde::Deserialize;
-use servcat_db::repositories::{catalog, workflow_definitions};
+use servcat_db::repositories::{catalog, departments, workflow_definitions};
 use servcat_model::{
-    CatalogItemDetails, NewServiceCatalogItem, ServiceCatalogItem, ServiceKind, TargetUnit,
-    UpdateServiceCatalogItem, WorkflowDefinition,
+    CatalogItemDetails, ItemAudience, NewServiceCatalogItem, Role, ServiceCatalogItem, ServiceKind,
+    TargetUnit, UpdateServiceCatalogItem, WorkflowDefinition,
 };
 use uuid::Uuid;
 
 use crate::{
-    admin_ops,
+    admin_ops, catalog_access,
     error::ApiError,
     state::AppState,
     web::{
@@ -31,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/catalog", get(list).post(create))
         .route("/admin/catalog/{id}/toggle", post(toggle))
         .route("/admin/catalog/{id}/edit", get(edit_form).post(edit))
+        .route("/admin/catalog/{id}/visibility", post(set_visibility))
         .route("/admin/catalog/load-starter", post(load_starter))
 }
 
@@ -60,7 +62,7 @@ async fn list(
     require_admin(&user)?;
     let layout = Layout::load(&state, &user, "admin").await?;
     let items = catalog::list(&state.pool, true).await?;
-    let definitions = workflow_definitions::list(&state.pool, false).await?;
+    let definitions = workflow_definitions::list(&state.pool, true).await?;
     let seed_message = match (query.seed_added, query.seed_skipped) {
         (Some(added), Some(skipped)) => Some(format!(
             "Loaded the starter catalog: added {added} item{}, upgraded {}, skipped {skipped} \
@@ -198,7 +200,7 @@ async fn list_with_error(
     // own equivalent of the workflow builder's `workflow_form_error`.
     let layout = Layout::load(state, user, "admin").await?;
     let items = catalog::list(&state.pool, true).await?;
-    let definitions = workflow_definitions::list(&state.pool, false).await?;
+    let definitions = workflow_definitions::list(&state.pool, true).await?;
     Ok((
         axum::http::StatusCode::BAD_REQUEST,
         html(CatalogAdminTemplate {
@@ -256,7 +258,76 @@ struct CatalogEditTemplate {
     item: ServiceCatalogItem,
     details: CatalogItemDetails,
     kinds: Vec<(&'static str, &'static str)>,
+    has_audience: bool,
+    audience_departments: Vec<Checkbox>,
+    audience_roles: Vec<Checkbox>,
     error: Option<String>,
+}
+
+struct Checkbox {
+    value: String,
+    label: String,
+    checked: bool,
+}
+
+/// The "Who can see it" departments and roles.
+async fn audience_options(
+    state: &AppState,
+    id: Uuid,
+) -> Result<(bool, Vec<Checkbox>, Vec<Checkbox>), WebError> {
+    let audience = catalog::audience(&state.pool, id).await?;
+    let departments = departments::list(&state.pool)
+        .await?
+        .into_iter()
+        .map(|d| Checkbox {
+            value: d.id.to_string(),
+            label: d.name,
+            checked: audience.department_ids.contains(&d.id),
+        })
+        .collect();
+    // Admins and agents see everything anyway.
+    let roles = [Role::Approver, Role::DepartmentHead]
+        .iter()
+        .map(|r| Checkbox {
+            value: r.as_str().into(),
+            label: r.label().into(),
+            checked: audience.roles.contains(r),
+        })
+        .collect();
+    let any = !audience.department_ids.is_empty() || !audience.roles.is_empty();
+    Ok((any, departments, roles))
+}
+
+/// Repeated `department` and `role` fields, so read by hand.
+async fn set_visibility(
+    State(state): State<AppState>,
+    WebUser(user): WebUser,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<Response, WebError> {
+    require_admin(&user)?;
+    let bad = || ApiError::BadRequest("unknown department or role".into());
+    let mut restricted = false;
+    let mut audience = ItemAudience::default();
+    for (key, value) in url::form_urlencoded::parse(&body) {
+        match &*key {
+            "restricted" => restricted = value == "true",
+            "department" => audience
+                .department_ids
+                .push(value.parse().map_err(|_| bad())?),
+            "role" => audience.roles.push(value.parse().map_err(|_| bad())?),
+            _ => {}
+        }
+    }
+    let audience = restricted.then_some(audience);
+    match catalog_access::set_audience(&state.pool, &user, id, audience).await {
+        Ok(()) => Ok(Redirect::to("/admin/catalog").into_response()),
+        Err(err @ ApiError::BadRequest(_)) => {
+            let page = edit_page(&state, &user, id, Some(err.to_string())).await?;
+            Ok((axum::http::StatusCode::BAD_REQUEST, page).into_response())
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 fn kind_options() -> Vec<(&'static str, &'static str)> {
@@ -272,18 +343,30 @@ async fn edit_form(
     Path(id): Path<Uuid>,
 ) -> Result<Response, WebError> {
     require_admin(&user)?;
-    let layout = Layout::load(&state, &user, "admin").await?;
+    edit_page(&state, &user, id, None).await
+}
+
+async fn edit_page(
+    state: &AppState,
+    user: &servcat_model::User,
+    id: Uuid,
+    error: Option<String>,
+) -> Result<Response, WebError> {
+    let layout = Layout::load(state, user, "admin").await?;
     let item = catalog::get_by_id(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::NotFound("catalog item not found".into()))?;
-    let details = item.details();
+    let (has_audience, audience_departments, audience_roles) = audience_options(state, id).await?;
     Ok(html(CatalogEditTemplate {
         layout,
         admin_section: "catalog",
+        details: item.details(),
         item,
-        details,
         kinds: kind_options(),
-        error: None,
+        has_audience,
+        audience_departments,
+        audience_roles,
+        error,
     }))
 }
 
@@ -362,7 +445,11 @@ async fn edit_form_error(
     item.icon = Some(form.icon.clone());
     item.is_active = form.is_active;
     let details = details_from_form(form);
+    let (has_audience, audience_departments, audience_roles) = audience_options(state, id).await?;
     Ok(html(CatalogEditTemplate {
+        has_audience,
+        audience_departments,
+        audience_roles,
         layout,
         admin_section: "catalog",
         item,

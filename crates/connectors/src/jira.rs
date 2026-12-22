@@ -53,6 +53,12 @@ impl JiraConnector {
             external_ticket_url: Some(format!("{}/browse/{}", self.base_url, key)),
         })
     }
+
+    /// Uses `client` in place of the usual one.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
 }
 
 #[async_trait]
@@ -105,6 +111,23 @@ impl TicketConnector for JiraConnector {
                 )
             })?;
         issues.first().map(|issue| self.issue(issue)).transpose()
+    }
+
+    async fn check(&self) -> Result<Option<String>, ConnectorError> {
+        let response = self
+            .client
+            .get(format!("{}/rest/api/3/myself", self.base_url))
+            .basic_auth(&self.email, Some(&self.api_token))
+            .send()
+            .await?;
+        let me = read_json(response).await?;
+        // Some sites answer anyone, but then say nothing about who.
+        match me["displayName"].as_str() {
+            Some(name) => Ok(Some(format!("signed in as {name}"))),
+            None => Err(ConnectorError::UnexpectedResponse(
+                "Jira didn't say who this account is".into(),
+            )),
+        }
     }
 
     fn reports_status(&self) -> bool {

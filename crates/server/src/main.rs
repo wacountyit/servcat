@@ -4,10 +4,12 @@ mod approval_reminders;
 mod audit_check;
 mod audit_trail;
 mod auth;
+mod catalog_access;
 mod catalog_seed;
 mod child_requests;
 mod client_info;
 mod config;
+mod connections;
 mod connector_registry;
 mod demo_seed;
 mod directory;
@@ -28,11 +30,14 @@ mod sso;
 mod state;
 mod status_sync;
 mod ticket_comments;
+mod ticket_preview;
 mod ticket_text;
 mod timezone;
 mod uploads;
 mod user_admin;
 mod web;
+mod workflow_diff;
+mod workflow_ops;
 
 use std::{sync::Arc, time::Duration};
 
@@ -111,9 +116,12 @@ async fn main() -> anyhow::Result<()> {
         None => servcat_approvals::default_notifier(),
     };
 
+    let connectors = Arc::new(ConnectorRegistry::from_config(&config.connectors));
+    connectors.reload(&pool).await?;
+
     let state = AppState {
         pool,
-        connectors: Arc::new(ConnectorRegistry::from_config(&config.connectors)),
+        connectors,
         dispatch_wake: Arc::new(tokio::sync::Notify::new()),
         notifier,
         mailer,
@@ -139,6 +147,8 @@ async fn main() -> anyhow::Result<()> {
     approval_reminders::spawn(state.clone(), Duration::from_secs(15 * 60));
 
     dispatch::spawn(state.clone(), Duration::from_secs(15));
+
+    connections::spawn(state.clone());
 
     status_sync::spawn(state.clone(), Duration::from_secs(15));
 

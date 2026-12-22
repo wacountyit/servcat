@@ -8,6 +8,10 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Fixed
 
+- The workflow builder dropped the fulfillment queue of a question's
+  options, and turned a department head approver into a requester.
+- Freshservice's numeric fields (`priority`, `status`, ...) are now sent as
+  numbers. A field mapping could only send them as text.
 - **Docker installs couldn't send tickets.** `docker-compose.yml` never
   passed the Jira, GLPI, Freshservice or webhook settings from `.env` to the
   app, nor `SEED_DEMO_DATA`. **Run `docker compose up -d` to pick them up.**
@@ -21,6 +25,13 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Changed
 
+- **Publishing a workflow now moves the services that use it** to that
+  version, and only one version is offered at a time. Requests already
+  started finish on the version they began with.
+- A workflow is checked before it's published: steps that lead nowhere,
+  conditions on questions nobody is asked, and ticket fields that can't be
+  filled in are refused. One that a service uses can't be unpublished (API:
+  409), and new services need a published workflow (API: 400).
 - **Requests follow their tickets.** A request sent to Jira, GLPI or
   Freshservice is no longer "Completed" on delivery, but "With IT", then
   whatever IT does with it. API clients: `submitted`, `in_progress_it`,
@@ -54,6 +65,21 @@ not cut a `0.1.0` release yet, so everything so far is under "Unreleased."
 
 ### Added
 
+- **Workflows can be edited** (`/admin/workflows`). Changes are made in a
+  draft, compared with the version in use, then published. Go back to an
+  earlier version, copy a workflow, or archive it.
+- **A ticket field editor**, with each system's usual fields, a live preview
+  from sample answers, and a test ticket.
+- **Connections to ticketing systems can be set up in ServCat**
+  (`/admin/connections`), several per system, each tested when saved and
+  every 15 minutes. Credentials are stored encrypted; the settings in `.env`
+  keep working and stay the default. They can only reach public https
+  addresses: **if your ticketing system is on your own network, list its
+  host in `CONNECTOR_ALLOWED_HOSTS` first.** `CONNECTOR_KEY` is optional.
+- Services can be shown only to some departments or roles.
+- Nested "all of", "any of" and "not" conditions in the workflow builder.
+- Migration 0025 (reversible, but going back loses connections and who
+  services are limited to).
 - **Departments, managers and leavers from Entra ID** (`/admin/directory`).
   See what would change, apply it, and ServCat keeps itself up to date every
   6 hours, deactivating people disabled or deleted there. Off until you turn

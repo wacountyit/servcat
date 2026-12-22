@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}{% if id.is_some() %}Edit {{ form.name }}{% else %}New workflow{% endif %} - {{ layout.app_name }}{% endblock %}
+{% block content %}
+<h1>{% if id.is_some() %}{{ form.name }}{% else %}New workflow{% endif %}</h1>
+{% include "admin/_subnav.html" %}
+
+{% if let Some(err) = error %}<p class="alert alert-error" role="alert">Not saved: {{ err }}.</p>{% endif %}
+{% if let Some(id) = id %}
+<p class="hint">You're editing the draft of version {{ version }}. Nobody sees it until it's published. <a href="/admin/workflows/{{ id }}">Versions</a></p>
+{% endif %}
+
+<form method="post" action="{% if let Some(id) = id %}/admin/workflows/{{ id }}/save{% else %}/admin/workflows{% endif %}" class="stacked-form" id="wf-form">
+  <input type="hidden" name="revision" value="{{ form.revision }}">
+  {% if id.is_none() %}
+  <div class="card">
+    <label class="wf-form-group">Name <input type="text" name="name" id="wf-name" value="{{ form.name }}" maxlength="200" required></label>
+  </div>
+  {% else %}
+  <input type="hidden" name="name" value="{{ form.name }}">
+  {% endif %}
+
+  <section class="card" aria-labelledby="steps-heading">
+    <h2 id="steps-heading" style="margin-top:0">Steps</h2>
+    <div>
+      <div class="wf-toolbar">
+        <span class="hint">Add a step:</span>
+        <button type="button" class="secondary" data-add-step="question">+ Question</button>
+        <button type="button" class="secondary" data-add-step="group">+ Field group</button>
+        <button type="button" class="secondary" data-add-step="branch">+ Branch</button>
+        <button type="button" class="secondary" data-add-step="wait_for_approval">+ Approval</button>
+        <button type="button" class="secondary" data-add-step="submit_ticket">+ Submit ticket</button>
+        <button type="button" class="secondary" data-add-step="end">+ End</button>
+      </div>
+      <p class="hint wf-builder-hint">
+        Steps run top to bottom starting from the entry step (the &#9733;).
+        A connecting arrow is drawn between two steps only when the one
+        above leads directly into the one below it -- everything else is
+        still wired up correctly (check each step's dropdowns), just not
+        drawn as a line here. Use the up/down arrows to reorder steps.
+      </p>
+      <p id="wf-builder-error" class="alert" hidden role="alert"></p>
+      <div class="wf-steps" id="wf-steps"></div>
+      <datalist id="wf-field-keys"></datalist>
+    </div>
+
+    <details class="wf-advanced">
+      <summary>Edit the steps as JSON</summary>
+      <label>
+        Step graph (JSON)
+        <textarea id="wf-graph-json" name="graph_json" rows="12" spellcheck="false">{{ form.graph_json }}</textarea>
+      </label>
+      <p class="hint">Follows the steps above. If you change it here, load it back before saving.</p>
+      <button type="button" class="secondary" id="wf-load-json">Load JSON into builder</button>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="ticket-heading">
+    <h2 id="ticket-heading" style="margin-top:0">Ticket</h2>
+    <p class="hint">What "Submit ticket" sends, and where. The answers are always added to the ticket's description.</p>
+    <label class="wf-form-group">
+      Send tickets to
+      <select id="wf-target-system" name="target_system">
+        <option value="">Nowhere yet</option>
+        {% for d in destinations %}
+        <option value="{{ d.value }}" {% if d.selected %}selected{% endif %}>{{ d.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div id="wf-mapping" data-fields="{{ target_fields_json }}">
+      <div id="wf-mapping-rows"></div>
+      <div class="row-form" id="wf-mapping-add"></div>
+      <div id="wf-mapping-values"></div>
+    </div>
+    <details class="wf-advanced">
+      <summary>Edit the ticket fields as JSON</summary>
+      <label>
+        Field mapping (JSON object: field name to template)
+        <textarea id="wf-field-mapping-json" name="field_mapping_json" rows="6" spellcheck="false">{{ form.field_mapping_json }}</textarea>
+      </label>
+    </details>
+
+    <div id="wf-preview" hidden>
+      <h3>Preview</h3>
+      <p id="wf-preview-problem" class="alert alert-warning" role="status" hidden></p>
+      <pre id="wf-preview-payload" tabindex="0" aria-label="The ticket as it would be sent"></pre>
+      <details class="wf-advanced">
+        <summary>Change the sample answers</summary>
+        <label>Sample answers (JSON) <textarea id="wf-answers-json" rows="6" spellcheck="false"></textarea></label>
+      </details>
+      <div class="row-form">
+        <button type="button" class="secondary" id="wf-test-ticket">Send a test ticket</button>
+        <span class="hint">Creates a real ticket there, titled "[ServCat test]".</span>
+      </div>
+      <p id="wf-test-result" class="alert" role="status" hidden></p>
+    </div>
+  </section>
+
+  <div class="row-form">
+    <button type="submit" class="secondary">Save draft</button>
+    <button type="submit" class="primary" name="publish" value="true">Save and publish</button>
+    <a href="/admin/workflows{% if let Some(id) = id %}/{{ id }}{% endif %}">Cancel</a>
+  </div>
+</form>
+
+<!-- Zero-size, shared arrowhead markers referenced by the small per-gap
+     connector SVGs the builder generates between adjacent step cards. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="wf-arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="wf-arrowhead"></path>
+    </marker>
+    <marker id="wf-arrowhead-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="wf-arrowhead-green"></path>
+    </marker>
+    <marker id="wf-arrowhead-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="wf-arrowhead-red"></path>
+    </marker>
+  </defs>
+</svg>
+
+<select id="wf-users-source" hidden>
+  {% for u in users %}
+  <option value="{{ u.id }}">{{ u.display_name }} ({{ u.email }})</option>
+  {% endfor %}
+</select>
+
+<script src="/static/workflow_builder.js" defer></script>
+<script src="/static/mapping_editor.js" defer></script>
+{% endblock %}

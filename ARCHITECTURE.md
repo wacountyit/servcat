@@ -70,7 +70,10 @@ crates/
   tickets; `dispatch.rs` is the background worker that delivers them.
   `directory/` syncs people from Entra ID: `graph.rs` reads Microsoft Graph,
   `plan.rs` works out the changes without making any, and `mod.rs` applies
-  them and grants roles at sign-in. `web/` is the server-rendered web UI (Askama templates under
+  them and grants roles at sign-in. `workflow_ops.rs` holds drafts and
+  publishing, `ticket_preview.rs` renders tickets (real, previewed and
+  test), `connector_registry.rs` and `connections.rs` hold the connections,
+  and `catalog_access.rs` decides who sees a service. `web/` is the server-rendered web UI (Askama templates under
   `templates/`) mounted at the site root alongside `/api` -- see
   "The web UI" in FEATURES.md for the page list and `web/session.rs` for how it
   turns the JSON API's bearer-JWT auth into a browser session cookie.
@@ -103,6 +106,7 @@ All tables live in `migrations/`, applied in order by `sqlx migrate`:
 | `0022_audit_chain` | `audit_chain`; (alters `audit_log`) | each entry's number and keyed hash; `audit_chain` is one row naming the latest, locked while adding one |
 | `0023_request_lifecycle` | `request_events`, `notification_opt_outs`; (alters `workflow_instances`, `tickets`) | statuses that follow the ticket, when each was submitted, questions on hold, and each request's timeline |
 | `0024_directory_sync` | `directory_role_mappings`, `directory_department_mappings`, `directory_sync_runs`; (alters `users`, `user_roles`, `org_settings`) | what Entra ID groups and departments mean here, which roles came from there, and what each sync did |
+| `0025_authoring` | `connectors`, `catalog_item_audience`; (alters `workflow_definitions`, `tickets`, `service_catalog_items`) | workflow drafts and versions (a workflow's name ties its versions together), encrypted connections, and who sees a service |
 
 `0011` onward are reversible (`.up.sql`/`.down.sql`, so `scripts/migrate.sh
 revert` works); `0001`-`0010` predate that and are one-way.

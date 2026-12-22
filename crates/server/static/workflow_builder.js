@@ -1,14 +1,13 @@
 // Visual builder for a WorkflowGraph (crates/model/src/workflow.rs), used by
-// admin/workflows.html's "Create a workflow definition" form. Vanilla JS, no
+// admin/workflow_edit.html. Vanilla JS, no
 // build step or dependencies -- this project ships as one Rust binary with
 // no Node toolchain (see "The web UI" in FEATURES.md).
 //
 // The builder's only job is to keep an in-memory `steps`/`entryStepId` model
 // and serialize it into the exact same `graph_json` shape the form already
-// posted as a hand-typed JSON textarea, so the server side needed no
-// changes at all. The "Advanced: edit as JSON" textarea is that same JSON,
-// kept live in sync, with a one-way "Load JSON into builder" action to
-// bring hand edits back into the visual model.
+// posts. The "Edit the steps as JSON" textarea is that same JSON, kept live
+// in sync, with a "Load JSON into builder" action to bring hand edits back
+// into the visual model. Tested by scripts/test-ui.sh.
 //
 // Steps render as an ordinary vertical list in normal document flow --
 // deliberately not an absolutely-positioned free-drag canvas. That means
@@ -31,8 +30,11 @@
     'text', 'text_area', 'number', 'date', 'yes_no', 'boolean', 'checkbox',
     'select', 'radio', 'multi_select', 'checkbox_group', 'file',
   ];
-  var SIMPLE_CONDITION_OPS = ['equals', 'not_equals', 'exists', 'in'];
-  var ROLES = ['requester', 'approver', 'agent', 'admin'];
+  var CONDITION_OPS = {
+    equals: 'is', not_equals: 'is not', in: 'is one of', exists: 'has an answer',
+    and: 'All of these', or: 'Any of these', not: 'Not',
+  };
+  var ROLES = ['requester', 'approver', 'department_head', 'agent', 'admin'];
   var END_OUTCOMES = ['completed', 'rejected', 'cancelled'];
   var REF_FIELDS = ['next', 'on_true', 'on_false', 'on_approve', 'on_reject'];
 
@@ -40,6 +42,8 @@
   var entryStepId = null;
   var stepCounter = 0;
   var users = [];
+
+  var syncedJson = ''; // what the builder last wrote to the JSON textarea
 
   var stepsListEl, errorEl, graphTextarea, usersSourceEl, fieldKeysDatalist;
 
@@ -80,7 +84,7 @@
         unparseablePrefill = prefill;
         loadErrorMessage =
           'Could not load the previously submitted graph JSON (' + err.message + ') into the visual builder -- ' +
-          'it has been left as-is in "Advanced: edit as JSON" below so you can fix and reapply it. Showing a ' +
+          'it has been left as-is in "Edit the steps as JSON" below so you can fix and reapply it. Showing a ' +
           'blank builder for now.';
       }
     } else {
@@ -144,12 +148,7 @@
       // objects -- see crates/model/src/workflow.rs), not visually.
       fields_json: '[]',
       // branch
-      condition_op: 'equals',
-      condition_field_key: '',
-      condition_value_type: 'string',
-      condition_value: '',
-      condition_values: '',
-      _raw_condition: null, // set only when hydrated from an and/or/not condition
+      condition: blankCondition(), // a Condition, edited in place
       on_true: '',
       on_false: '',
       // wait_for_approval
@@ -240,9 +239,7 @@
           input_type: step.input_type,
           required: !!step.required,
           options: isChoiceInput(step.input_type) ? step.options.map(function (o) {
-            var option = { value: o.value, label: o.label };
-            if (o.help_text) option.help_text = o.help_text;
-            return option;
+            return Object.assign({}, o); // help_text and queue aren't shown, but are kept
           }) : [],
           next: step.next,
         };
@@ -253,7 +250,7 @@
       case 'branch':
         out.kind = {
           type: 'branch',
-          condition: buildConditionJson(step),
+          condition: step.condition,
           on_true: step.on_true,
           on_false: step.on_false,
         };
@@ -295,34 +292,6 @@
     }
   }
 
-  function coerceValue(raw, type) {
-    if (type === 'number') return Number(raw);
-    if (type === 'boolean') return raw === true || raw === 'true';
-    return String(raw);
-  }
-
-  function buildConditionJson(step) {
-    if (step._raw_condition && SIMPLE_CONDITION_OPS.indexOf(step.condition_op) === -1) {
-      return step._raw_condition;
-    }
-    if (step.condition_op === 'exists') {
-      return { op: 'exists', field_key: step.condition_field_key };
-    }
-    if (step.condition_op === 'in') {
-      var values = (step.condition_values || '')
-        .split(',')
-        .map(function (s) { return s.trim(); })
-        .filter(function (s) { return s.length > 0; })
-        .map(function (v) { return coerceValue(v, step.condition_value_type); });
-      return { op: 'in', field_key: step.condition_field_key, values: values };
-    }
-    return {
-      op: step.condition_op,
-      field_key: step.condition_field_key,
-      value: coerceValue(step.condition_value, step.condition_value_type),
-    };
-  }
-
   function buildApproverResolutionJson(step) {
     if (step.approver_type === 'static') {
       return { type: 'static', user_id: step.approver_user_id };
@@ -331,6 +300,122 @@
       return { type: 'role_in_department', role: step.approver_role };
     }
     return { type: 'manager_of_requester' };
+  }
+
+  // ---------- conditions ----------
+
+  function blankCondition() {
+    return { op: 'equals', field_key: '', value: '' };
+  }
+
+  function conditionChildren(node) {
+    if (node.op === 'not') return [node.condition];
+    return node.op === 'and' || node.op === 'or' ? node.conditions : null;
+  }
+
+  function conditionAt(step, path) {
+    return path ? path.split('.').reduce(function (node, i) {
+      return conditionChildren(node)[Number(i)];
+    }, step.condition) : step.condition;
+  }
+
+  function checkCondition(node) {
+    if (!node || !Object.prototype.hasOwnProperty.call(CONDITION_OPS, node.op)) {
+      throw new Error('unknown condition "' + (node && node.op) + '"');
+    }
+    if (node.op === 'in' && !Array.isArray(node.values)) throw new Error('an "in" condition needs "values"');
+    if (node.op === 'and' || node.op === 'or') {
+      if (!Array.isArray(node.conditions)) throw new Error('an "' + node.op + '" condition needs "conditions"');
+    }
+    (conditionChildren(node) || []).forEach(checkCondition);
+  }
+
+  // Chosen for a list that's still empty, which can't show it by itself.
+  var emptyListTypes = new WeakMap();
+
+  // 'other' for what this editor can't show, like a list of mixed values:
+  // it's kept as it is until another type is chosen.
+  function valueType(node) {
+    var types = (node.op === 'in' ? node.values : [node.value]).map(function (v) { return typeof v; });
+    if (!types.length) return emptyListTypes.get(node) || 'string';
+    var same = types.every(function (t) { return t === types[0]; });
+    return same && ['string', 'number', 'boolean'].indexOf(types[0]) !== -1 ? types[0] : 'other';
+  }
+
+  function coerceValue(raw, type) {
+    if (type === 'number') return Number(raw) || 0;
+    if (type === 'boolean') return raw === true || raw === 'true';
+    return raw === null || raw === undefined ? '' : typeof raw === 'object' ? JSON.stringify(raw) : String(raw);
+  }
+
+  function changeCondition(step, path, field, value) {
+    var node = conditionAt(step, path);
+    if (field === 'condition_field_key') {
+      node.field_key = value.trim();
+    } else if (field === 'condition_value') {
+      node.value = coerceValue(value, valueType(node));
+    } else if (field === 'condition_values') {
+      var type = valueType(node);
+      emptyListTypes.set(node, type);
+      node.values = value.split('\n')
+        .map(function (s) { return s.trim(); })
+        .filter(Boolean)
+        .map(function (v) { return coerceValue(v, type); });
+    } else if (field === 'condition_value_type') {
+      emptyListTypes.set(node, value);
+      if (node.op === 'in') node.values = node.values.map(function (v) { return coerceValue(v, value); });
+      else node.value = coerceValue(node.value, value);
+    } else if (field === 'condition_op') {
+      replaceCondition(step, path, withOp(node, value));
+    }
+  }
+
+  function replaceCondition(step, path, node) {
+    if (!path) {
+      step.condition = node;
+      return;
+    }
+    var places = path.split('.');
+    var last = Number(places.pop());
+    var parent = conditionAt(step, places.join('.'));
+    if (parent.op === 'not') parent.condition = node;
+    else parent.conditions[last] = node;
+  }
+
+  // `node` with another op, keeping as much of it as fits: what's there goes
+  // inside a new group, and comes back out of one.
+  function withOp(node, op) {
+    var children = conditionChildren(node);
+    if (op === 'not') return { op: 'not', condition: node };
+    if (op === 'and' || op === 'or') {
+      if (node.op === 'not') {
+        var inner = node.condition;
+        return { op: op, conditions: inner.op === 'and' || inner.op === 'or' ? inner.conditions : [inner] };
+      }
+      return { op: op, conditions: children || [node] };
+    }
+    if (children) return withOp(children[0] || blankCondition(), op);
+    var out = { op: op, field_key: node.field_key };
+    if (op === 'in') {
+      out.values = node.op === 'in' ? node.values : node.op === 'exists' || node.value === '' ? [] : [node.value];
+    } else if (op !== 'exists') {
+      out.value = node.op === 'in' ? (node.values.length ? node.values[0] : '') : node.op === 'exists' ? '' : node.value;
+    }
+    return out;
+  }
+
+  function conditionProblems(node, stepId, errors) {
+    var children = conditionChildren(node);
+    if (!children && !node.field_key) {
+      errors.push('Branch step "' + stepId + '" needs a field key to check.');
+    }
+    if (children && !children.length) {
+      errors.push('Branch step "' + stepId + '" has an empty group of conditions.');
+    }
+    if (node.op === 'in' && !node.values.length) {
+      errors.push('Branch step "' + stepId + '" has an empty list of values.');
+    }
+    (children || []).forEach(function (child) { conditionProblems(child, stepId, errors); });
   }
 
   // ---------- hydration: WorkflowGraph JSON -> builder state ----------
@@ -356,7 +441,7 @@
           step.input_type = k.input_type || 'text';
           step.required = !!k.required;
           step.options = (k.options || []).map(function (o) {
-            return { value: o.value || '', label: o.label || '', help_text: o.help_text || '' };
+            return Object.assign({}, o, { value: o.value || '', label: o.label || '' });
           });
           step.next = k.next || '';
           break;
@@ -365,7 +450,8 @@
           step.next = k.next || '';
           break;
         case 'branch':
-          hydrateCondition(step, k.condition);
+          step.condition = k.condition || blankCondition();
+          checkCondition(step.condition);
           step.on_true = k.on_true || '';
           step.on_false = k.on_false || '';
           break;
@@ -387,29 +473,6 @@
     });
     steps = newSteps;
     entryStepId = graph.entry_step_id || (steps[0] && steps[0].id) || null;
-  }
-
-  function hydrateCondition(step, condition) {
-    condition = condition || { op: 'equals', field_key: '', value: '' };
-    if (SIMPLE_CONDITION_OPS.indexOf(condition.op) === -1) {
-      // and / or / not -- not editable visually; preserved verbatim.
-      step.condition_op = condition.op;
-      step._raw_condition = condition;
-      return;
-    }
-    step.condition_op = condition.op;
-    step.condition_field_key = condition.field_key || '';
-    if (condition.op === 'in') {
-      var values = condition.values || [];
-      step.condition_value_type = values.length && typeof values[0] === 'number' ? 'number'
-        : values.length && typeof values[0] === 'boolean' ? 'boolean'
-        : 'string';
-      step.condition_values = values.join(', ');
-    } else if (condition.op !== 'exists') {
-      var v = condition.value;
-      step.condition_value_type = typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string';
-      step.condition_value = typeof v === 'boolean' ? String(v) : v === undefined || v === null ? '' : String(v);
-    }
   }
 
   function hydrateApproverResolution(step, resolution) {
@@ -595,52 +658,65 @@
   }
 
   function buildBranchBody(step) {
-    if (SIMPLE_CONDITION_OPS.indexOf(step.condition_op) === -1) {
-      return (
-        '<p class="hint">Complex condition (<code>' + escapeHtml(step.condition_op) +
-        '</code>) -- not editable in the builder; use "Edit as JSON" to change it. The connections below still work.</p>' +
-        buildRefSelect(step, 'on_true', 'If true') +
-        buildRefSelect(step, 'on_false', 'If false')
-      );
-    }
-    var needsValue = step.condition_op !== 'exists';
-    var isIn = step.condition_op === 'in';
-    var html =
-      '<label class="wf-form-group">Field key<input type="text" data-field="condition_field_key" value="' +
-      escapeHtml(step.condition_field_key) + '" list="wf-field-keys"></label>' +
-      '<label class="wf-form-group">Operator<select data-field="condition_op">' +
-      opt('equals', step.condition_op, 'equals') +
-      opt('not_equals', step.condition_op, 'not equals') +
-      opt('exists', step.condition_op, 'has an answer') +
-      opt('in', step.condition_op, 'is one of') +
-      '</select></label>';
-    if (needsValue) {
-      html +=
-        '<label class="wf-form-group">Value type<select data-field="condition_value_type">' +
-        opt('string', step.condition_value_type, 'text') +
-        opt('number', step.condition_value_type, 'number') +
-        opt('boolean', step.condition_value_type, 'true/false') +
-        '</select></label>' +
-        '<label class="wf-form-group">' + (isIn ? 'Values (comma-separated)' : 'Value') +
-        buildConditionValueInput(step, isIn) + '</label>';
-    }
-    html += buildRefSelect(step, 'on_true', 'If true') + buildRefSelect(step, 'on_false', 'If false');
-    return html;
+    return (
+      '<fieldset class="wf-condition"><legend>If</legend>' + buildCondition(step.condition, '', false) + '</fieldset>' +
+      buildRefSelect(step, 'on_true', 'If true') +
+      buildRefSelect(step, 'on_false', 'If false')
+    );
   }
 
-  function buildConditionValueInput(step, isIn) {
-    if (isIn) {
-      return '<input type="text" data-field="condition_values" value="' + escapeHtml(step.condition_values) +
-        '" placeholder="a, b, c">';
+  // `path` is a node's place in the tree: '' for the whole condition, '1.0'
+  // for the first child of its second child.
+  function buildCondition(node, path, removable) {
+    var at = ' data-path="' + path + '"';
+    var childPath = function (i) { return (path === '' ? '' : path + '.') + i; };
+    var remove = removable
+      ? '<button type="button" class="link-button" data-action="remove-condition"' + at +
+        ' aria-label="Remove condition ' + path + '">Remove</button>'
+      : '';
+    var ops = '<select data-field="condition_op"' + at + ' aria-label="Comparison">' +
+      Object.keys(CONDITION_OPS).map(function (op) { return opt(op, node.op, CONDITION_OPS[op]); }).join('') +
+      '</select>';
+    var children = conditionChildren(node);
+    if (children) {
+      return '<div class="wf-condition-group" role="group" aria-label="' + CONDITION_OPS[node.op] + '">' +
+        '<div class="wf-condition-row">' + ops + remove + '</div>' +
+        '<div class="wf-condition-children">' +
+        children.map(function (child, i) {
+          return buildCondition(child, childPath(i), node.op !== 'not');
+        }).join('') +
+        (node.op === 'not' ? '' :
+          '<div class="wf-condition-row">' +
+          '<button type="button" class="secondary" data-action="add-condition"' + at + '>+ Condition</button>' +
+          '<button type="button" class="secondary" data-action="add-condition-group"' + at + '>+ Group</button></div>') +
+        '</div></div>';
     }
-    if (step.condition_value_type === 'boolean') {
-      return '<select data-field="condition_value">' +
-        opt('true', step.condition_value, 'true') +
-        opt('false', step.condition_value, 'false') +
-        '</select>';
+    return '<div class="wf-condition-row">' +
+      '<input type="text" data-field="condition_field_key"' + at + ' value="' + escapeHtml(node.field_key) +
+      '" list="wf-field-keys" placeholder="field key" aria-label="Field key">' +
+      ops + buildConditionValue(node, at) + remove + '</div>';
+  }
+
+  function buildConditionValue(node, at) {
+    if (node.op === 'exists') return '';
+    var type = valueType(node);
+    var types = '<select data-field="condition_value_type"' + at + ' aria-label="Kind of value">' +
+      (type === 'other' ? opt('other', type, 'as written') : '') +
+      opt('string', type, 'text') + opt('number', type, 'number') + opt('boolean', type, 'true/false') + '</select>';
+    var input;
+    if (type === 'other') {
+      input = '<code>' + escapeHtml(JSON.stringify(node.op === 'in' ? node.values : node.value)) + '</code>';
+    } else if (node.op === 'in') {
+      input = '<textarea data-field="condition_values"' + at + ' rows="2" placeholder="one per line" ' +
+        'aria-label="Values, one per line">' + escapeHtml(node.values.join('\n')) + '</textarea>';
+    } else if (type === 'boolean') {
+      input = '<select data-field="condition_value"' + at + ' aria-label="Value">' +
+        opt('true', String(node.value), 'true') + opt('false', String(node.value), 'false') + '</select>';
+    } else {
+      input = '<input type="' + (type === 'number' ? 'number" step="any' : 'text') + '" data-field="condition_value"' + at +
+        ' value="' + escapeHtml(node.value) + '" placeholder="value" aria-label="Value">';
     }
-    var inputType = step.condition_value_type === 'number' ? 'number' : 'text';
-    return '<input type="' + inputType + '" data-field="condition_value" value="' + escapeHtml(step.condition_value) + '">';
+    return input + types;
   }
 
   function buildApprovalBody(step) {
@@ -702,7 +778,10 @@
   }
 
   function syncGraphTextarea() {
-    graphTextarea.value = JSON.stringify(buildGraphObject(), null, 2);
+    syncedJson = JSON.stringify(buildGraphObject(), null, 2);
+    graphTextarea.value = syncedJson;
+    // For mapping_editor.js.
+    graphTextarea.dispatchEvent(new Event('wf-graph'));
   }
 
   // ---------- events ----------
@@ -720,7 +799,9 @@
     var step = findStepByUid(cardEl.getAttribute('data-uid'));
     if (!step) return;
 
-    if (field === 'id') {
+    if (field.indexOf('condition_') === 0) {
+      changeCondition(step, target.getAttribute('data-path'), field, target.value);
+    } else if (field === 'id') {
       commitIdChange(step, target.value.trim());
     } else if (field === 'option_value' || field === 'option_label') {
       var idx = Number(target.getAttribute('data-index'));
@@ -782,6 +863,14 @@
       step.options.push({ value: '', label: '' });
     } else if (action === 'remove-option') {
       step.options.splice(Number(btn.getAttribute('data-index')), 1);
+    } else if (action === 'add-condition' || action === 'add-condition-group') {
+      var group = conditionAt(step, btn.getAttribute('data-path'));
+      group.conditions.push(action === 'add-condition' ? blankCondition()
+        : { op: group.op === 'and' ? 'or' : 'and', conditions: [blankCondition()] });
+    } else if (action === 'remove-condition') {
+      var path = btn.getAttribute('data-path').split('.');
+      var at = Number(path.pop());
+      conditionAt(step, path.join('.')).conditions.splice(at, 1);
     } else if (action === 'toggle-collapse') {
       step._collapsed = !step._collapsed;
     } else if (action === 'move-up' && index > 0) {
@@ -809,11 +898,13 @@
       var field = active.getAttribute('data-field');
       var action = active.getAttribute('data-action');
       var index = active.getAttribute('data-index');
+      var path = active.getAttribute('data-path');
+      var pathSelector = path === null ? '' : '[data-path="' + path + '"]';
       if (cardEl && field) {
         selector = '[data-uid="' + cardEl.getAttribute('data-uid') + '"] [data-field="' + field + '"]' +
-          (index !== null ? '[data-index="' + index + '"]' : '');
+          (index !== null ? '[data-index="' + index + '"]' : '') + pathSelector;
       } else if (cardEl && action) {
-        selector = '[data-uid="' + cardEl.getAttribute('data-uid') + '"] [data-action="' + action + '"]';
+        selector = '[data-uid="' + cardEl.getAttribute('data-uid') + '"] [data-action="' + action + '"]' + pathSelector;
       }
     }
     fn();
@@ -867,9 +958,7 @@
       if (s.kind === 'question' && !s.field_key) {
         errors.push('Question step "' + s.id + '" needs a field key.');
       }
-      if (s.kind === 'branch' && SIMPLE_CONDITION_OPS.indexOf(s.condition_op) !== -1 && !s.condition_field_key) {
-        errors.push('Branch step "' + s.id + '" needs a field key to check.');
-      }
+      if (s.kind === 'branch') conditionProblems(s.condition, s.id, errors);
       if (s.kind === 'wait_for_approval' && s.approver_type === 'static' && !s.approver_user_id) {
         errors.push('Approval step "' + s.id + '" needs a specific person selected.');
       }
@@ -895,7 +984,20 @@
   }
 
   function onSubmit(event) {
-    var errors = validate();
+    // A draft may be unfinished, but not in a way that would lose something.
+    var publishing = event.submitter && event.submitter.name === 'publish';
+    var errors = publishing ? validate() : steps.reduce(function (found, s) {
+      if (s.kind === 'group' && !parseGroupFields(s)) {
+        found.push('Field group "' + s.id + '" needs a valid JSON array of fields.');
+      }
+      if (s.kind === 'wait_for_approval' && s.approver_type === 'static' && !s.approver_user_id) {
+        found.push('Approval step "' + s.id + '" needs a specific person selected.');
+      }
+      return found;
+    }, []);
+    if (graphTextarea.value !== syncedJson) {
+      errors = ['You changed the steps as JSON. Choose "Load JSON into builder" first, or your change would be lost.'];
+    }
     if (errors.length) {
       event.preventDefault();
       showError(errors.join(' '));

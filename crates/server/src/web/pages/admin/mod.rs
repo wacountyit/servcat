@@ -2,6 +2,7 @@ mod approval_steps;
 mod audit_log;
 mod catalog;
 mod checklists;
+mod connections;
 mod departments;
 mod directory;
 mod dispatch;
@@ -18,6 +19,7 @@ use crate::{error::ApiError, state::AppState, web::render::WebError};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(users::routes())
+        .merge(connections::routes())
         .merge(departments::routes())
         .merge(directory::routes())
         .merge(settings::routes())

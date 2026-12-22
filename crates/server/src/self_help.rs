@@ -384,6 +384,7 @@ mod tests {
             sort_order: 0,
             workflow_definition_id: Uuid::nil(),
             is_active: true,
+            is_restricted: false,
             created_by: None,
             created_at: now,
             updated_at: now,

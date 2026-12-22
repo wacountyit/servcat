@@ -13,12 +13,11 @@ use axum::{
 };
 use serde::Deserialize;
 use servcat_db::repositories::{instances, tickets, workflow_definitions};
-use servcat_model::{DispatchStatus, FieldMapping, TargetSystem, Ticket, WorkflowDefinition};
+use servcat_model::{DispatchStatus, FieldMapping, Ticket, WorkflowDefinition};
 use uuid::Uuid;
 
 use crate::{
-    admin_ops,
-    audit_trail::{self, Entity},
+    connections::{self, Destination, DestinationOption},
     dispatch,
     error::ApiError,
     state::AppState,
@@ -27,6 +26,7 @@ use crate::{
         render::{WebError, html},
         session::WebUser,
     },
+    workflow_ops,
 };
 
 use super::require_admin;
@@ -77,13 +77,6 @@ async fn list(State(state): State<AppState>, WebUser(user): WebUser) -> Result<R
     }))
 }
 
-struct TargetOption {
-    value: &'static str,
-    /// Whether this server has connection settings for it.
-    configured: bool,
-    selected: bool,
-}
-
 #[derive(Template)]
 #[template(path = "admin/dispatch_ticket.html")]
 struct TicketTemplate {
@@ -92,7 +85,7 @@ struct TicketTemplate {
     ticket: Ticket,
     request: String,
     workflow_name: String,
-    targets: Vec<TargetOption>,
+    targets: Vec<DestinationOption>,
     field_mapping_json: String,
     payload: Option<String>,
     error: Option<String>,
@@ -128,7 +121,14 @@ async fn render(
         None => (
             definition
                 .target_system
-                .map(|t| t.to_string())
+                .map(|target| {
+                    let connector_id = definition.connector_id;
+                    Destination {
+                        target,
+                        connector_id,
+                    }
+                    .to_string()
+                })
                 .unwrap_or_default(),
             mapping_json(definition),
             None,
@@ -144,19 +144,7 @@ async fn render(
         admin_section: "dispatch",
         request: dispatch::describe_request(state, &ticket).await?,
         workflow_name: definition.name.clone(),
-        targets: [
-            TargetSystem::Jira,
-            TargetSystem::Glpi,
-            TargetSystem::Freshservice,
-            TargetSystem::Webhook,
-        ]
-        .into_iter()
-        .map(|t| TargetOption {
-            value: t.as_str(),
-            configured: state.connectors.get(t).is_some(),
-            selected: t.as_str() == target_system,
-        })
-        .collect(),
+        targets: connections::destinations(state, &target_system),
         field_mapping_json,
         payload: ticket
             .rendered_payload_json
@@ -212,17 +200,15 @@ async fn resend(
     let mut definition = saved.clone();
 
     if !form.target_system.is_empty() {
-        let parsed = form
-            .target_system
-            .parse::<TargetSystem>()
-            .and_then(|target| {
-                serde_json::from_str::<HashMap<String, String>>(&form.field_mapping_json)
-                    .map(|mapping| (target, FieldMapping(mapping)))
-                    .map_err(|err| format!("field mapping JSON: {err}"))
-            });
+        let parsed = form.target_system.parse::<Destination>().and_then(|to| {
+            serde_json::from_str::<HashMap<String, String>>(&form.field_mapping_json)
+                .map(|mapping| (to, FieldMapping(mapping)))
+                .map_err(|err| format!("field mapping JSON: {err}"))
+        });
         match parsed {
-            Ok((target, mapping)) => {
-                definition.target_system = Some(target);
+            Ok((to, mapping)) => {
+                definition.target_system = Some(to.target);
+                definition.connector_id = to.connector_id;
                 definition.field_mapping = Some(mapping);
             }
             Err(error) => {
@@ -239,22 +225,16 @@ async fn resend(
         Err(err) => return Err(err.into()),
     }
 
-    let changed = definition.target_system != saved.target_system
-        || mapping_json(&definition) != mapping_json(&saved);
     if form.save_to_workflow
-        && changed
         && let (Some(target), Some(mapping)) = (definition.target_system, &definition.field_mapping)
     {
-        workflow_definitions::set_ticket_mapping(&state.pool, saved.id, target, mapping).await?;
-        let name = admin_ops::workflow_name(&saved);
-        let entity = Entity::new("workflow_definition", saved.id, &name);
-        audit_trail::record_change(
+        workflow_ops::correct_ticket(
             &state.pool,
-            user.id,
-            "workflow_definition.ticket_mapping.update",
-            entity,
+            &user,
             &saved,
-            &definition,
+            target,
+            definition.connector_id,
+            mapping,
         )
         .await?;
     }

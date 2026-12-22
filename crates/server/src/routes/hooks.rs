@@ -19,10 +19,12 @@ use servcat_model::{DispatchStatus, TargetSystem, TicketProgress, TicketState, T
 use sha2::Sha256;
 use uuid::Uuid;
 
-use crate::{error::ApiError, state::AppState};
+use crate::{connections, error::ApiError, state::AppState};
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/hooks/{target}", post(receive))
+    Router::new()
+        .route("/hooks/{target}", post(receive))
+        .route("/hooks/connections/{id}", post(receive_for_connection))
 }
 
 async fn receive(
@@ -31,25 +33,49 @@ async fn receive(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<(StatusCode, Json<JsonValue>), ApiError> {
-    let (target, secret) = target
-        .parse::<TargetSystem>()
+    let target = target.parse::<TargetSystem>().ok();
+    let secret = target.and_then(|t| state.connectors.hook_secret(t, None));
+    handle(&state, target.zip(secret), None, &headers, &body).await
+}
+
+/// For a connection set up in the admin pages, each with its own secret.
+async fn receive_for_connection(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<(StatusCode, Json<JsonValue>), ApiError> {
+    let known = connections::get(&state, id)
         .ok()
-        .and_then(|t| Some((t, state.connectors.hook_secret(t)?)))
-        .ok_or_else(|| ApiError::NotFound("no webhook is set up here".into()))?;
+        .and_then(|connection| Some((connection.target, connection.hook_secret()?.to_string())));
+    handle(&state, known, Some(id), &headers, &body).await
+}
+
+async fn handle(
+    state: &AppState,
+    known: Option<(TargetSystem, String)>,
+    connector_id: Option<Uuid>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<(StatusCode, Json<JsonValue>), ApiError> {
+    let (target, secret) =
+        known.ok_or_else(|| ApiError::NotFound("no webhook is set up here".into()))?;
     // Freshservice can send a header but can't sign.
-    let trusted = is_signed(&headers, &body, secret)
-        || (target == TargetSystem::Freshservice && has_token(&headers, secret));
+    let trusted = is_signed(headers, body, &secret)
+        || (target == TargetSystem::Freshservice && has_token(headers, &secret));
     if !trusted {
         tracing::warn!(%target, "webhook refused: missing or wrong signature");
         return Err(ApiError::Unauthorized);
     }
-    let body: JsonValue = serde_json::from_slice(&body)
+    let body: JsonValue = serde_json::from_slice(body)
         .map_err(|_| ApiError::BadRequest("the body is not JSON".into()))?;
 
     let known = match target {
-        TargetSystem::Webhook => report(&state, body).await?,
+        TargetSystem::Webhook => report(state, connector_id, body).await?,
         _ => match ticket_id(target, &body) {
-            Some(id) => tickets::request_status_check(&state.pool, target, &id).await? > 0,
+            Some(id) => {
+                tickets::request_status_check(&state.pool, target, connector_id, &id).await? > 0
+            }
             None => {
                 tracing::warn!(%target, "webhook named no ticket");
                 false
@@ -120,7 +146,11 @@ struct StatusReport {
     updated_at: Timestamp,
 }
 
-async fn report(state: &AppState, body: JsonValue) -> Result<bool, ApiError> {
+async fn report(
+    state: &AppState,
+    connector_id: Option<Uuid>,
+    body: JsonValue,
+) -> Result<bool, ApiError> {
     let report: StatusReport = serde_json::from_value(body)
         .map_err(|err| ApiError::BadRequest(format!("not a status report: {err}")))?;
     if report.updated_at > Utc::now() + chrono::Duration::minutes(5) {
@@ -135,7 +165,8 @@ async fn report(state: &AppState, body: JsonValue) -> Result<bool, ApiError> {
             None => None,
         },
         (None, Some(id)) => {
-            tickets::get_sent_by_external_id(&state.pool, TargetSystem::Webhook, id).await?
+            tickets::get_sent_by_external_id(&state.pool, TargetSystem::Webhook, connector_id, id)
+                .await?
         }
         (None, None) => {
             return Err(ApiError::BadRequest(
@@ -144,7 +175,9 @@ async fn report(state: &AppState, body: JsonValue) -> Result<bool, ApiError> {
         }
     };
     let Some(ticket) = ticket.filter(|t| {
-        t.target_system == Some(TargetSystem::Webhook) && t.dispatch_status == DispatchStatus::Sent
+        t.target_system == Some(TargetSystem::Webhook)
+            && t.connector_id == connector_id
+            && t.dispatch_status == DispatchStatus::Sent
     }) else {
         return Ok(false);
     };

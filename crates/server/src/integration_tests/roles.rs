@@ -12,6 +12,10 @@ use super::{harness::TestApp, web_flows::web};
 /// Admin-only JSON API routes (method, path template), with a body where
 /// one is needed to get past deserialization to the role check.
 fn admin_api_routes(id: &str) -> Vec<(Method, String, Option<serde_json::Value>)> {
+    let workflow = json!({
+        "name": "zz", "revision": 0, "graph": { "entry_step_id": "e", "steps": [] },
+    });
+    let workflow_path = |rest: &str| format!("/api/workflow-definitions/{id}{rest}");
     vec![
         (Method::GET, "/api/users".into(), None),
         (
@@ -80,6 +84,70 @@ fn admin_api_routes(id: &str) -> Vec<(Method, String, Option<serde_json::Value>)
             Some(json!({ "name": "D" })),
         ),
         (Method::GET, "/api/workflow-definitions".into(), None),
+        (
+            Method::POST,
+            "/api/workflow-definitions".into(),
+            Some(workflow.clone()),
+        ),
+        (
+            Method::POST,
+            "/api/workflow-definitions/preview".into(),
+            Some(workflow.clone()),
+        ),
+        (
+            Method::POST,
+            "/api/workflow-definitions/test-ticket".into(),
+            Some(workflow.clone()),
+        ),
+        (Method::GET, workflow_path(""), None),
+        (Method::PUT, workflow_path(""), Some(workflow)),
+        (Method::DELETE, workflow_path(""), None),
+        (Method::POST, workflow_path("/draft"), None),
+        (
+            Method::POST,
+            workflow_path("/copy"),
+            Some(json!({ "name": "zzz" })),
+        ),
+        (
+            Method::GET,
+            workflow_path(&format!("/diff?from={id}")),
+            None,
+        ),
+        (Method::POST, workflow_path("/publish"), None),
+        (Method::POST, workflow_path("/unpublish"), None),
+        (Method::GET, format!("/api/catalog/{id}/visibility"), None),
+        (
+            Method::PUT,
+            format!("/api/catalog/{id}/visibility"),
+            Some(json!(null)),
+        ),
+        (Method::GET, "/api/admin/connections".into(), None),
+        (
+            Method::POST,
+            "/api/admin/connections".into(),
+            Some(json!({ "name": "" })),
+        ),
+        (
+            Method::PUT,
+            format!("/api/admin/connections/{id}"),
+            Some(json!({ "name": "" })),
+        ),
+        (Method::DELETE, format!("/api/admin/connections/{id}"), None),
+        (
+            Method::POST,
+            format!("/api/admin/connections/{id}/check"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/admin/connections/{id}/enable"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/admin/connections/{id}/disable"),
+            None,
+        ),
         (Method::PATCH, "/api/admin/settings".into(), Some(json!({}))),
     ]
 }
@@ -91,6 +159,9 @@ const ADMIN_PAGES: &[&str] = &[
     "/admin/directory",
     "/admin/catalog",
     "/admin/workflows",
+    "/admin/workflows/new",
+    "/admin/connections",
+    "/admin/connections/new/jira",
     "/admin/settings",
     "/admin/audit-log",
     "/admin/audit-log/check",
@@ -506,6 +577,14 @@ async fn existing_users_and_requests_survive_the_role_and_approval_migrations() 
     .await
     .unwrap();
     assert_eq!(stuck, ("failed".into(), "failed".into(), true));
+    // 0025: a workflow a service already used counts as published.
+    let (offered,): (bool,) = sqlx::query_as(
+        "SELECT is_published AND published_at IS NOT NULL AND NOT seeded FROM workflow_definitions",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(offered);
 
     migrator.undo(&pool, 13).await.unwrap();
     let (role,): (String,) = sqlx::query_as("SELECT role FROM users WHERE email = 'agent@x'")

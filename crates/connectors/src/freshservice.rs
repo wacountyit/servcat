@@ -49,6 +49,39 @@ impl FreshserviceConnector {
             external_ticket_url: Some(format!("{}/a/tickets/{}", self.base_url, id)),
         })
     }
+
+    /// Uses `client` in place of the usual one.
+    pub fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+}
+
+/// Fields Freshservice only takes as numbers. A mapping can only render
+/// text.
+const NUMBERS: &[&str] = &[
+    "status",
+    "priority",
+    "source",
+    "urgency",
+    "impact",
+    "group_id",
+    "department_id",
+    "requester_id",
+    "responder_id",
+    "workspace_id",
+];
+
+fn with_numbers(payload: &JsonValue) -> JsonValue {
+    let mut payload = payload.clone();
+    for field in NUMBERS {
+        if let Some(value) = payload.get_mut(field)
+            && let Some(number) = value.as_str().and_then(|s| s.trim().parse::<i64>().ok())
+        {
+            *value = json!(number);
+        }
+    }
+    payload
 }
 
 #[async_trait]
@@ -64,6 +97,7 @@ impl TicketConnector for FreshserviceConnector {
         payload: &JsonValue,
         reference: &str,
     ) -> Result<DispatchResult, ConnectorError> {
+        let payload = &with_numbers(payload);
         match self.create(&with_tag(payload, "tags", reference)).await {
             Err(err) if rejects_field(&err, "tags") => {
                 tracing::warn!(%reference, "Freshservice refused the ServCat tag; creating the ticket without it");
@@ -97,6 +131,23 @@ impl TicketConnector for FreshserviceConnector {
             .first()
             .map(|ticket| self.ticket(ticket.get("id")))
             .transpose()
+    }
+
+    async fn check(&self) -> Result<Option<String>, ConnectorError> {
+        let response = self
+            .client
+            .get(format!("{}/api/v2/tickets", self.base_url))
+            .basic_auth(&self.api_key, Some("X"))
+            .query(&[("per_page", "1")])
+            .send()
+            .await?;
+        let body = read_json(response).await?;
+        if !body["tickets"].is_array() {
+            return Err(ConnectorError::UnexpectedResponse(
+                "that isn't Freshservice's ticket list".into(),
+            ));
+        }
+        Ok(None)
     }
 
     fn reports_status(&self) -> bool {

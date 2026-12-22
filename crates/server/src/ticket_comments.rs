@@ -69,7 +69,7 @@ async fn push(state: &AppState, event: &RequestEvent) -> Result<Pushed, ApiError
     else {
         return Ok(Pushed::NotPossible);
     };
-    let connector = ticket.target_system.and_then(|t| state.connectors.get(t));
+    let connector = state.connectors.for_ticket(&ticket).ok();
     let (Some(connector), Some(ticket_id)) = (connector, &ticket.external_ticket_id) else {
         return Ok(Pushed::NotPossible);
     };

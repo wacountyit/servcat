@@ -201,6 +201,8 @@ button.primary, a.primary, input[type="submit"] {
   display: inline-block;
 }
 button.danger { background: var(--danger); border-color: var(--danger); color: #fff; cursor: pointer; }
+a.button-secondary { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+td .button-secondary, td .row-form button:not(.link-button), td.row-form button { padding: 4px 8px; font-size: 0.85rem; }
 button.secondary, a.button-secondary { background: var(--surface); cursor: pointer; text-decoration: none; color: var(--text); display: inline-block; }
 
 .alert { padding: 10px 12px; border-radius: var(--radius); margin: 0 0 14px; }
@@ -349,6 +351,26 @@ button.secondary, a.button-secondary { background: var(--surface); cursor: point
 }
 .wf-option-row { display: flex; gap: var(--space-2); align-items: center; }
 .wf-option-row input { flex: 1; min-width: 0; }
+
+fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
+.wf-condition { border: 1px solid var(--border); border-radius: 6px; margin: 0; padding: var(--space-2) var(--space-3); min-width: 0; }
+.wf-condition legend { font-size: 0.85rem; padding: 0 var(--space-1); }
+.wf-condition-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; padding: var(--space-1) 0; }
+.wf-condition-row input, .wf-condition-row textarea { flex: 1 1 140px; min-width: 0; }
+.wf-condition-row select { flex: none; width: auto; }
+.wf-condition-children { border-left: 2px solid var(--border); padding-left: var(--space-3); }
+
+.wf-mapping-row { display: grid; grid-template-columns: minmax(120px, 200px) 1fr auto; gap: var(--space-2); align-items: start; padding: var(--space-2) 0; }
+.wf-mapping-value { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wf-mapping-name { overflow-wrap: anywhere; padding-top: 6px; }
+.wf-mapping-name input { width: 100%; }
+.wf-values { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.wf-value { border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); padding: 3px 10px; font-size: 0.82rem; cursor: pointer; }
+#wf-preview-payload { max-height: 320px; overflow: auto; background: var(--surface-2); padding: var(--space-3); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .wf-mapping-row { grid-template-columns: 1fr auto; }
+  .wf-mapping-value { grid-column: 1 / -1; grid-row: 2; }
+}
 
 .wf-advanced { margin-top: var(--space-4); }
 .wf-advanced summary { cursor: pointer; color: var(--accent); margin-bottom: var(--space-2); }

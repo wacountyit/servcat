@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<!-- Tests for static/workflow_builder.js and static/mapping_editor.js. Run by
+     scripts/test-ui.sh, or open it in a browser. -->
+<meta charset="utf-8">
+<title>Workflow editor tests</title>
+<pre id="result">did not finish</pre>
+<form id="wf-form">
+  <button type="button" data-add-step="question">+</button>
+  <button type="button" data-add-step="branch">+</button>
+  <p id="wf-builder-error" hidden></p>
+  <div id="wf-steps"></div>
+  <datalist id="wf-field-keys"></datalist>
+  <textarea id="wf-graph-json" name="graph_json"></textarea>
+  <button type="button" id="wf-load-json">Load</button>
+  <select id="wf-target-system" name="target_system">
+    <option value=""></option>
+    <option value="jira" selected></option>
+    <option value="jira:1"></option>
+    <option value="glpi"></option>
+  </select>
+  <div id="wf-mapping"></div>
+  <div id="wf-mapping-rows"></div>
+  <div id="wf-mapping-add"></div>
+  <div id="wf-mapping-values"></div>
+  <textarea id="wf-field-mapping-json" name="field_mapping_json">{"custom": "x", "summary": "S"}</textarea>
+  <div id="wf-preview"><p id="wf-preview-problem"></p><pre id="wf-preview-payload"></pre>
+    <textarea id="wf-answers-json"></textarea>
+    <button type="button" id="wf-test-ticket">Test</button><p id="wf-test-result"></p></div>
+  <button type="submit" id="save">Save</button>
+  <button type="submit" id="publish" name="publish" value="true">Publish</button>
+</form>
+<select id="wf-users-source" hidden></select>
+<script>
+  const $ = (selector) => document.querySelector(selector);
+  $('#wf-mapping').dataset.fields = JSON.stringify({
+    jira: [{ name: 'summary', required: true, template: 'T', help: 'Title' }, { name: 'labels', template: '', help: '' }],
+    glpi: [{ name: 'name', required: true, template: 'N', help: '' }],
+  });
+  const NESTED = {
+    op: 'or',
+    conditions: [
+      { op: 'and', conditions: [
+        { op: 'equals', field_key: 'kind', value: 'new' },
+        { op: 'not', condition: { op: 'in', field_key: 'n', values: [1, 2] } },
+      ] },
+      { op: 'exists', field_key: 'x' },
+      { op: 'in', field_key: 'mixed', values: [1, 'a, b'] },
+      { op: 'equals', field_key: 'nothing', value: null },
+    ],
+  };
+  const GRAPH = {
+    entry_step_id: 'q',
+    steps: [
+      { id: 'q', label: 'Kind', kind: { type: 'question', field_key: 'kind', input_type: 'select', required: true,
+        options: [{ value: 'new', label: 'New', help_text: 'h', queue: 'network' }], next: 'b' } },
+      { id: 'b', label: '', kind: { type: 'branch', condition: NESTED, on_true: 'a', on_false: 'e' } },
+      { id: 'a', label: '', kind: { type: 'wait_for_approval',
+        approver_resolution: { type: 'role_in_department', role: 'department_head' },
+        on_approve: 'e', on_reject: 'e', timeout_seconds: null } },
+      { id: 'e', label: '', kind: { type: 'end', outcome: 'completed' } },
+    ],
+  };
+  $('#wf-graph-json').value = JSON.stringify(GRAPH);
+  const posts = [];
+  let reply = { payload: { summary: 'S' }, warnings: [], answers: { kind: 'new' } };
+  window.fetch = (url, init) => {
+    posts.push([url, Object.fromEntries(init.body)]);
+    return Promise.resolve({ ok: !reply.error, json: () => Promise.resolve(reply) });
+  };
+</script>
+<script src="../static/workflow_builder.js"></script>
+<script src="../static/mapping_editor.js"></script>
+<script>
+  const failures = [];
+  let count = 0;
+  const same = (what, got, want) => {
+    count += 1;
+    const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
+    if (a !== b) failures.push(`${what}\n  got  ${a}\n  want ${b}`);
+  };
+  const graph = () => JSON.parse($('#wf-graph-json').value);
+  const condition = () => graph().steps.find((s) => s.id === 'b').kind.condition;
+  const load = (tree) => {
+    const next = structuredClone(GRAPH);
+    next.steps[1].kind.condition = tree;
+    $('#wf-graph-json').value = JSON.stringify(next);
+    $('#wf-load-json').click();
+  };
+  const set = (selector, value) => {
+    const el = $(selector);
+    el.focus();
+    el.value = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const at = (field, path) => `[data-field="condition_${field}"][data-path="${path}"]`;
+  const act = (action, path) => $(`[data-action="${action}"][data-path="${path}"]`).click();
+  const mapping = () => JSON.parse($('#wf-field-mapping-json').value || '{}');
+  const submit = (button) => {
+    let stopped;
+    const check = (event) => { stopped = event.defaultPrevented; event.preventDefault(); };
+    document.addEventListener('submit', check, { once: true });
+    $(button).click();
+    return !stopped;
+  };
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const eq = (field_key, value) => ({ op: 'equals', field_key, value });
+
+  async function run() {
+    // Everything survives a round trip, including what isn't shown.
+    same('round trip', graph(), GRAPH);
+    same('department head kept', $('[data-field="approver_role"]').value, 'department_head');
+
+    // Nested editing.
+    set(at('value', '0.0'), 'old');
+    same('nested value', condition().conditions[0].conditions[0], eq('kind', 'old'));
+    same('focus stays', document.activeElement === $(at('value', '0.0')), true);
+    set(at('values', '0.1.0'), '3\n4');
+    same('numbers stay numbers', condition().conditions[0].conditions[1].condition.values, [3, 4]);
+    same('mixed list untouched', condition().conditions[2], NESTED.conditions[2]);
+    set(at('value_type', '2'), 'string');
+    same('mixed list to text', condition().conditions[2].values, ['1', 'a, b']);
+    act('remove-condition', '3');
+    act('remove-condition', '0');
+    same('removed', condition().conditions.map((c) => c.field_key), ['x', 'mixed']);
+    act('add-condition-group', '');
+    same('new group is the other kind', condition().conditions[2], { op: 'and', conditions: [eq('', '')] });
+
+    // Changing what a condition is keeps what it can.
+    load(eq('a', 5));
+    set(at('op', ''), 'in');
+    same('is to one of', condition(), { op: 'in', field_key: 'a', values: [5] });
+    set(at('op', ''), 'and');
+    act('add-condition', '');
+    set(at('field_key', '1'), 'b');
+    same('wrapped', condition().conditions, [{ op: 'in', field_key: 'a', values: [5] }, eq('b', '')]);
+    set(at('op', ''), 'not');
+    same('not wraps the group', condition().condition.op, 'and');
+    set(at('op', ''), 'or');
+    same('not comes off', [condition().op, condition().conditions.length], ['or', 2]);
+    set(at('op', ''), 'exists');
+    same('group to one', condition(), { op: 'exists', field_key: 'a' });
+    set(at('op', ''), 'in');
+    set(at('value_type', ''), 'number');
+    set(at('values', ''), '7');
+    same('empty list remembers its type', condition().values, [7]);
+    set(at('op', ''), 'equals');
+    set(at('value_type', ''), 'boolean');
+    set(at('value', ''), 'true');
+    same('true or false', condition().value, true);
+
+    // Text is shown as text.
+    load(eq('<img src=x>', '"><b id="injected">'));
+    same('escaped', $('#injected'), null);
+    same('escaped value', $(at('value', '')).value, '"><b id="injected">');
+
+    // Drafts can be unfinished; what's published can't.
+    load({ op: 'and', conditions: [] });
+    same('empty group warned', $('#wf-builder-error').textContent.includes('empty group'), true);
+    same('draft saved', submit('#save'), true);
+    same('not published', submit('#publish'), false);
+    $('#wf-graph-json').value = '{"steps": []}';
+    same('unloaded JSON not lost', [submit('#save'), $('#wf-graph-json').value], [false, '{"steps": []}']);
+    $('#wf-graph-json').value = '{"entry_step_id":"b","steps":[{"id":"b","kind":{"type":"branch","condition":{"op":"xor"}}}]}';
+    $('#wf-load-json').click();
+    same('unknown condition refused', $('#wf-builder-error').textContent.includes('xor'), true);
+    load(NESTED);
+    same('published', submit('#publish'), true);
+
+    // The ticket's fields.
+    const names = () => [...document.querySelectorAll('.wf-mapping-name')].map((n) => n.textContent || n.firstChild.value);
+    same('known fields first', names(), ['summary (required)', 'custom']);
+    $('#wf-mapping-0').focus();
+    $('#wf-mapping-0').setSelectionRange(1, 1);
+    $('[data-insert="{{ answers.kind }}"]').click();
+    same('inserted at the cursor', mapping().summary, 'S{{ answers.kind }}');
+    set('#wf-mapping-add select', 'labels');
+    same('added', Object.keys(mapping()), ['summary', 'custom', 'labels']);
+    set('#wf-target-system', 'jira:1');
+    same('same system keeps fields', names().length, 3);
+    set('#wf-target-system', 'glpi');
+    same('another starts afresh', mapping(), { name: 'N' });
+    set('#wf-target-system', 'jira');
+    same('and back', Object.keys(mapping()), ['summary', 'custom', 'labels']);
+    set('#wf-field-mapping-json', '{"summary": "from JSON"}');
+    same('from JSON', $('#wf-mapping-0').value, 'from JSON');
+
+    // Preview and test.
+    await wait(600);
+    const [url, sent] = posts.at(-1);
+    same('previewed', [url, sent.target_system, JSON.parse(sent.field_mapping_json)],
+      ['/admin/workflows/preview', 'jira', { summary: 'from JSON' }]);
+    same('one preview for many edits', posts.length <= 2, true);
+    same('samples shown', JSON.parse($('#wf-answers-json').value), { kind: 'new' });
+    set('#wf-answers-json', '{"kind": "mine"}');
+    reply = { error: 'no such field' };
+    await wait(600);
+    same('own answers sent', posts.at(-1)[1].answers_json, '{"kind": "mine"}');
+    same('problem shown', $('#wf-preview-problem').textContent.includes('no such field'), true);
+    reply = { ticket_id: 'IT-1', connection: 'Sandbox', url: 'javascript:alert(1)' };
+    $('#wf-test-ticket').click();
+    await wait(50);
+    same('test sent', $('#wf-test-result').textContent, 'Created IT-1 in Sandbox. ');
+    same('only web links', $('#wf-test-result a'), null);
+    same('can test again', $('#wf-test-ticket').disabled, false);
+  }
+  // The editors start once the page has loaded.
+  new Promise((done) => document.addEventListener('DOMContentLoaded', done)).then(run).catch((err) => failures.push(String(err.stack || err))).then(() => {
+    $('#result').textContent = failures.length ? `FAILED\n${failures.join('\n')}` : `PASSED ${count} checks`;
+  });
+</script>

@@ -17,6 +17,7 @@
 //! Each call returns the instance's new `current_step_id` plus an `Outcome`
 //! describing what the caller must now do or wait for.
 
+pub mod check;
 pub mod labels;
 pub mod validate;
 

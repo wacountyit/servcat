@@ -35,7 +35,18 @@ pub struct WorkflowDefinition {
     pub graph: WorkflowGraph,
     pub field_mapping: Option<FieldMapping>,
     pub target_system: Option<TargetSystem>,
+    /// Which of the target's connections; its default one if `None`.
+    pub connector_id: Option<Id>,
+    /// Whether this is the version its family offers.
     pub is_published: bool,
+    /// When this version was first published. Until then it's a draft, and
+    /// can be edited.
+    pub published_at: Option<Timestamp>,
+    /// How many times it has been saved.
+    pub revision: i32,
+    /// Written by the starter catalog, and not edited since.
+    #[serde(skip_serializing, default)]
+    pub seeded: bool,
     pub created_by: Option<Id>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -47,6 +58,14 @@ pub struct NewWorkflowDefinition {
     pub graph: WorkflowGraph,
     pub field_mapping: Option<FieldMapping>,
     pub target_system: Option<TargetSystem>,
+    #[serde(default)]
+    pub connector_id: Option<Id>,
+}
+
+impl WorkflowDefinition {
+    pub fn is_draft(&self) -> bool {
+        self.published_at.is_none()
+    }
 }
 
 /// The step graph an admin authors (today via JSON, eventually via a

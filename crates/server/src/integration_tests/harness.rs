@@ -164,6 +164,8 @@ impl TestApp {
                 webhook_hook_secret: None,
                 jira_hook_secret: Some("jira-hook-secret".into()),
                 freshservice_hook_secret: Some("freshservice-hook-secret".into()),
+                allowed_hosts: vec!["127.0.0.1".into()],
+                key: "integration-test-connector-key-integration".into(),
             },
             ticket_status_poll_seconds: 300,
             send_comments_to_tickets: true,
@@ -359,12 +361,13 @@ impl TestApp {
                 },
                 field_mapping,
                 target_system,
+                connector_id: None,
             },
             admin.id,
         )
         .await
         .unwrap();
-        workflow_definitions::set_published(self.pool(), definition.id, true)
+        workflow_definitions::publish(self.pool(), definition.id, None)
             .await
             .unwrap();
         catalog::create(
@@ -478,7 +481,7 @@ impl TestApp {
 /// system would (just enough for its connector to parse an id out), and
 /// records `(path, json body)` for every ticket-creating request. Searches
 /// are answered from what was recorded.
-async fn spawn_mock_ticket_systems(
+pub async fn spawn_mock_ticket_systems(
     captured: Captured,
     mock: Arc<Mutex<Mock>>,
     answers: Answers,
